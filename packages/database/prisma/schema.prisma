@@ -1,0 +1,1632 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===================== Enums =====================
+
+enum GlobalRole {
+  SUPER_ADMIN
+  REGIONAL_ADMIN
+}
+
+enum KomunitasRole {
+  PENGURUS
+  PETUGAS
+  ANGGOTA
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  // Set by "hapus akun": the row is kept so communal & financial history that FK's to
+  // it stays intact, but its PII is scrubbed and its unique email/phone are freed.
+  DELETED
+}
+
+// Tipe post feed: PENGUMUMAN hanya dibuat Pengurus komunitas; KABAR_WARGA oleh anggota aktif mana pun.
+enum CommunityPostType {
+  PENGUMUMAN
+  KABAR_WARGA
+}
+
+enum VerificationStatus {
+  PENDING
+  REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum WasteFacility {
+  CAMPUR
+  INSENERATOR
+  PLASTIK
+  ORGANIK
+  BESI
+  LOGAM
+  KERTAS
+  KACA
+  ELEKTRONIK
+  LAIN_LAIN
+  BIJIH_PLASTIK
+}
+
+enum WasteCatalogCategory {
+  PLASTIK
+  KERTAS
+  BESI
+  LOGAM
+  SENG_KAWAT
+  KACA
+  ELEKTRONIK
+  ORGANIK
+  LAIN
+}
+
+enum UnitOfMeasure {
+  KG
+  PCS
+}
+
+enum CatalogItemStatus {
+  ACTIVE
+  PENDING
+  ARCHIVED
+}
+
+enum TransactionStatus {
+  DRAFT
+  SUBMITTED
+  VERIFIED
+  REJECTED
+}
+
+enum LineDirection {
+  INPUT
+  OUTPUT
+}
+
+enum PointsLedgerType {
+  EARN
+  REDEEM
+  ADJUST
+}
+
+enum RewardCategory {
+  VOUCHER
+  SEMBAKO
+  DONASI
+  EVENT
+  PULSA
+  LAINNYA
+}
+
+// Keputusan tim No. 12: alur proses penukaran hadiah ditentukan oleh cara penyerahannya, bukan kategori.
+enum RewardFulfillmentMethod {
+  AMBIL_DI_KOMUNITAS
+  DIGITAL
+  PARTNER
+}
+
+enum RedemptionStatus {
+  PENDING
+  FULFILLED
+  CANCELLED
+}
+
+enum CommunityLinkStatus {
+  PENDING
+  CONNECTED
+}
+
+enum KomunitasJoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ModerationTargetType {
+  POST
+  COMMENT
+  RATING
+}
+
+enum ModerationStatus {
+  PENDING
+  APPROVED
+  REMOVED
+}
+
+// What a komunitas shows its members: points only, rupiah only, or both.
+enum RewardDisplay {
+  POINTS
+  RUPIAH
+  BOTH
+}
+
+enum CorrectionRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum NotificationType {
+  TRANSACTION
+  POINTS
+  VERIFICATION
+  MODERATION
+  DLH_SYNC
+  EVENT
+  SYSTEM
+  ORDER
+}
+
+// ===================== Identity =====================
+
+model User {
+  savedReports   SavedReport[] @relation("SavedReportOwner")
+  id              String     @id @default(cuid())
+  correctionRequestsRequested WasteTransactionCorrectionRequest[] @relation("CorrectionRequestRequester")
+  correctionRequestsDecided   WasteTransactionCorrectionRequest[] @relation("CorrectionRequestDecider")
+  email           String     @unique
+  phone           String?    @unique
+  // Opt-in: when true, this user's phone may be surfaced as their komunitas's public
+  // narahubung (contact) number. Defaults off — a personal number is never exposed unasked.
+  phonePublic     Boolean    @default(false)
+  passwordHash    String
+  name            String
+  avatarUrl       String?
+  status          UserStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?
+  tokenVersion    Int        @default(0)
+  // Sandi dibuat/disetel orang lain (Pengurus/admin): true sampai pengguna menggantinya sendiri; BE menolak endpoint lain (JwtAuthGuard).
+  mustChangePassword Boolean  @default(false)
+  // Two-factor auth (TOTP). `totpSecret` holds the AES-256-GCM–encrypted base32 seed
+  // (see src/common/crypto/secret-box.ts); it may be set while `totpEnabledAt` is still
+  // null — that's a pending enrollment awaiting first-code confirmation. MFA is mandatory
+  // for any account with a globalRole and opt-in for everyone else.
+  totpSecret        String?
+  totpEnabledAt     DateTime?
+  // Lockout accounting for failed login-time MFA challenges.
+  mfaFailedAttempts Int        @default(0)
+  mfaLockedUntil    DateTime?
+  // Keputusan tim No. 53: saat akun dihapus, `deletedAt` diisi dan data pribadi ditahan selama 30 hari
+  // agar Super Admin masih bisa memulihkan akun. Setelah 30 hari, job anonimisasi mengisi `anonymizedAt`
+  // dan menghapus data pribadi secara permanen.
+  deletedAt       DateTime?
+  anonymizedAt    DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  globalRoles           GlobalRoleAssignment[]
+  scheduledPricesCreated WasteCatalogScheduledPrice[] @relation("ScheduledPriceCreator")
+  anomalyReviews        AnomalyReview[]            @relation("AnomalyReviewer")
+  memberships           KomunitasMembership[]
+  verifiedKomunitas     Komunitas[]                @relation("KomunitasVerifiedBy")
+  suspendedKomunitas    Komunitas[]                @relation("KomunitasSuspendedBy")
+  joinRequests          KomunitasJoinRequest[]     @relation("KomunitasJoinRequestUser")
+  resolvedJoinRequests  KomunitasJoinRequest[]     @relation("KomunitasJoinRequestResolvedBy")
+  invitationsReceived   KomunitasInvitation[]      @relation("KomunitasInvitationUser")
+  invitationsSent       KomunitasInvitation[]      @relation("KomunitasInvitationInvitedBy")
+  withdrawalRequestsMade      SavingsWithdrawalRequest[] @relation("WithdrawalRequestRequester")
+  withdrawalRequestsProcessed SavingsWithdrawalRequest[] @relation("WithdrawalRequestProcessor")
+  posts                 CommunityPost[]
+  moderatedPosts        CommunityPost[]            @relation("CommunityPostModeratedBy")
+  postComments          PostComment[]
+  postLikes             PostLike[]
+  commentLikes          CommentLike[]
+  ratingsGiven          KomunitasRating[]
+  moderationReviews     ModerationQueueItem[]      @relation("ModerationReviewedBy")
+  priceChanges          WasteCatalogPriceHistory[]
+  notifications         Notification[]
+  auditLogs             AuditLog[]
+  passwordResetOtps     PasswordResetOtp[]
+  emailVerificationOtps EmailVerificationOtp[]
+  komunitasNameChanges  KomunitasNameHistory[]
+  komunitasFacilityChanges KomunitasFacilityHistory[]
+  mfaRecoveryCodes      MfaRecoveryCode[]
+  sessions              UserSession[]
+  weighSessionChecks    WeighSessionCheck[]
+  weighSessionNotes     WeighSessionNote[]
+  wasteTransactionViews WasteTransactionView[]
+  processingRecordsCreated ProcessingRecord[] @relation("ProcessingRecordCreatedBy")
+
+  @@map("users")
+}
+
+// Keputusan tim No. 30: sesi per perangkat agar pengguna bisa keluar dari satu perangkat saja
+// tanpa mematikan perangkat lain, sekaligus mendeteksi pemakaian ulang refresh token lama.
+model UserSession {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyId     String
+  replacedById String?
+  revokedAt    DateTime?
+  expiresAt    DateTime
+  lastUsedAt   DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  // Pengurus tahap 4: label perangkat (dari user-agent) dan IP kasar (sudah disamarkan) untuk daftar "Perangkat yang masuk".
+  userAgent    String?
+  ipHint       String?
+
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@map("user_sessions")
+}
+
+// One-time codes issued at MFA enrollment so a user who loses their authenticator can
+// still get in. Consumed (usedAt set) on use; the whole set is replaced on regenerate.
+model MfaRecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("mfa_recovery_codes")
+}
+
+model GlobalRoleAssignment {
+  id          String     @id @default(cuid())
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        GlobalRole
+  regionScope String?
+  createdAt   DateTime   @default(now())
+
+  @@unique([userId, role])
+  @@map("global_role_assignments")
+}
+
+model PasswordResetOtp {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  otpHash    String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@map("password_reset_otps")
+}
+
+model EmailVerificationOtp {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  otpHash    String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@map("email_verification_otps")
+}
+
+// ===================== Tenants (Komunitas) =====================
+
+// The community group and its single physical drop-off location in one record. Address,
+// coordinates, enabled waste facilities and the admin verification workflow all live here.
+model Komunitas {
+  correctionRequests WasteTransactionCorrectionRequest[]
+  id                 String             @id @default(cuid())
+  name               String
+  slug               String             @unique
+  // Optional free-text override for the public narahubung. When null, the name/phone are
+  // derived from `contactMembership` (a pengurus/petugas) instead — the single source of truth.
+  contactName        String?
+  contactPhone       String?
+  contactMembershipId String?
+  description        String?
+  photoUrl           String?
+  kecamatan          String
+  kelurahan          String
+  address            String
+  lat                Float?
+  lng                Float?
+  facilities         WasteFacility[]
+  verificationStatus VerificationStatus @default(PENDING)
+  documents          Json?
+  verifiedAt         DateTime?
+  verifiedById       String?
+  verifiedBy         User?              @relation("KomunitasVerifiedBy", fields: [verifiedById], references: [id])
+  contactMembership  KomunitasMembership? @relation("KomunitasContact", fields: [contactMembershipId], references: [id], onDelete: SetNull)
+  // Set when an admin removes the komunitas ("hapus komunitas"). The row and everything
+  // that FK's to it (setoran, points ledger, posts, audit logs) are kept intact; the
+  // komunitas just stops appearing in listings, stats and leaderboards.
+  deletedAt          DateTime?
+  // How points/rupiah are presented to this komunitas's members (set by its pengurus).
+  rewardDisplay      RewardDisplay      @default(POINTS)
+  // Syarat minimal jumlah setoran terverifikasi sebelum anggota boleh menarik tabungan (0 = tanpa syarat). Diatur pengurus komunitas.
+  withdrawMinDeposits Int               @default(12)
+  // Keputusan tim No. 33 & 58: sakelar Lapor Mandiri per komunitas (bawaan menyala, pengurus dapat mematikan; laporan tetap diverifikasi petugas/pengurus).
+  selfReportEnabled   Boolean           @default(true)
+  // Batas staf (keputusan pemilik 10 Des): setoran baru tidak boleh bertanggal timbang lebih lama dari N hari; koreksi Petugas/pengajuan koreksi hanya dalam N hari. Diatur Pengurus.
+  backdateLimitDays   Int               @default(14)
+  correctionLimitDays Int               @default(7)
+  // Aturan Pengurus per komunitas (keputusan pemilik 10 Des, Pengurus tahap 1): batas hari koreksi langsung Pengurus, wajib persetujuan Pengurus lain, dan izin hapus setoran.
+  pengurusCorrectionLimitDays     Int     @default(365)
+  pengurusCorrectionNeedsApproval Boolean @default(false)
+  pengurusCanDeleteDeposits       Boolean @default(true)
+  // Kuota akun staf aktif per komunitas (keputusan pemilik 10 Des): NULL = tanpa batas. Hanya penambahan baru yang ditolak saat penuh.
+  maxPetugas                      Int?    @default(3)
+  maxPengurus                     Int?    @default(2)
+  // Pengurus tahap 2 (keputusan pemilik 10 Des): batas nominal pencairan (NULL = tanpa batas), izin Petugas mencatat Setoran Bank, pembulatan pembagian uang (0 = tanpa, 100, 500).
+  withdrawMinAmount               Int?
+  withdrawMaxAmount               Int?
+  petugasCanRecordCashSettlement  Boolean @default(true)
+  cashSettlementRounding          Int     @default(100)
+  // Pengingat Setoran Bank (keputusan pemilik 10 Des): setoran tertua yang belum dijual lebih dari N hari ditandai mendesak di beranda Pengurus (1..90).
+  cashSettlementReminderDays      Int     @default(14)
+  // Pengurus tahap 3 (keputusan pemilik 11 Des): sakelar Pengurus boleh mengatur ulang sandi Anggota/Petugas komunitasnya (bawaan menyala).
+  pengurusCanResetPassword        Boolean @default(true)
+  // Pengurus tahap 4 (keputusan pemilik 11 Des No. 9): ambang berat tidak lazim (kg) per komunitas, bawaan 50, rentang 1..1000.
+  unusualWeightKg                 Float   @default(50)
+  // Pengurus tahap 5 (keputusan pemilik 11 Des No. 15/16): notifikasi harga berubah ke Anggota (bawaan mati) dan ambang anomali per komunitas.
+  priceChangeNotify               Boolean @default(false)
+  anomalyPendingDays              Int     @default(3)
+  anomalyCorrectionsPerDeposit    Int     @default(2)
+  anomalyCorrectionsPerRecorder   Int     @default(3)
+  anomalyPaperDiffTolerance       Int     @default(0)
+  // Admin A1 (keputusan D4): kunci ambang anomali yang DITIMPA Pengurus komunitas ini (unusualWeightKg, pendingDays, correctionsPerDeposit,
+  // correctionsPerRecorder, paperDiffTolerance). Kunci di luar daftar ini memakai bawaan global (AppSetting 'anomaly_rules').
+  anomalyOverrideKeys             String[] @default([])
+  // Pengurus tahap 6 (keputusan pemilik 12 Des No. 2): batas atas poin per event yang boleh ditentukan Pengurus. Hanya Admin yang boleh mengubah.
+  eventPointsMax                  Int     @default(100)
+  knowledgeArticles   KnowledgeArticle[]
+  // Set when an admin suspends an already-verified komunitas — reversible, and unlike
+  // deletedAt does NOT eject members or touch transaction/points history. Excluded from
+  // leaderboard/dashboard/report calculations while set, but stays visible in the admin
+  // list/detail so it can be unsuspended.
+  suspendedAt        DateTime?
+  suspendedById      String?
+  suspendedBy        User?              @relation("KomunitasSuspendedBy", fields: [suspendedById], references: [id])
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  memberships       KomunitasMembership[]
+  transactions      WasteTransaction[]
+  posts             CommunityPost[]
+  ratings           KomunitasRating[]
+  linksFrom         CommunityLink[]        @relation("LinkFrom")
+  linksTo           CommunityLink[]        @relation("LinkTo")
+  nameHistory       KomunitasNameHistory[]
+  facilityHistory   KomunitasFacilityHistory[]
+  auditLogs         AuditLog[]
+  joinRequests      KomunitasJoinRequest[]
+  invitations       KomunitasInvitation[]
+  withdrawalRequests SavingsWithdrawalRequest[]
+  wasteCatalogItems WasteCatalogItem[]
+  exchangeRates     ExchangeRate[]
+  cashSettlements   CashSettlement[]
+  sales             Sale[]
+  marketProducts    MarketProduct[]
+  marketOrders      MarketOrder[]
+  weighSessionChecks WeighSessionCheck[]
+  weighSessionNotes  WeighSessionNote[]
+  weighSessionCounters WeighSessionCounter[]
+  anomalyReviews     AnomalyReview[]
+  processingTypes    ProcessingType[]
+  processingRecords  ProcessingRecord[]
+  rewardCatalogItems RewardCatalogItem[]
+  events            Event[]
+
+  @@index([verificationStatus])
+  @@index([kecamatan])
+  @@index([contactMembershipId])
+  @@index([deletedAt])
+  @@index([suspendedAt])
+  @@map("komunitas")
+}
+
+// Rupiah per point for a komunitas, per calendar month (WIB) of the deposits it prices. Set by the
+// pengurus after the month ends, so a month's rupiah values stay "menunggu kurs" until then.
+model ExchangeRate {
+  id             String   @id @default(cuid())
+  komunitasId    String
+  komunitas      Komunitas @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  month          String // "YYYY-MM"
+  rupiahPerPoint Decimal  @db.Decimal(12, 2)
+  // Share of a deposit's catalog value paid out as points (10 = 1 poin per Rp 10).
+  pointRatePercent Decimal @default(10) @db.Decimal(5, 2)
+  setById        String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([komunitasId, month])
+  @@map("exchange_rates")
+}
+
+enum CashSettlementStatus {
+  CONFIRMED
+  CANCELLED
+}
+
+// Tujuan Setoran Bank (Pengurus tahap 2): bank sampah induk atau pengepul.
+enum CashSettlementDestinationType {
+  BANK_INDUK
+  PENGEPUL
+}
+
+// One trip to the bank sampah: the petugas records the total cash received, and it is split over the
+// deposits it covers (system suggestion, petugas may adjust each). Confirming freezes each item's
+// finalAmount into WasteTransaction.cashPaidAmount (cashPaidAt stays null until handed to the member).
+// Penjualan (keputusan pemilik 12 Des, section 21): Pengurus mencatat sampah terkumpul yang dijual ke bank sampah induk / pengepul.
+// Uang penjualan = pemasukan kas komunitas; TIDAK menyentuh saldo anggota maupun ledger. Stok per jenis dihitung, bukan disimpan.
+enum SaleChannel {
+  BANK_SAMPAH_INDUK
+  PENGEPUL
+}
+
+enum SaleStatus {
+  ACTIVE
+  CANCELLED
+}
+
+model Sale {
+  id            String      @id @default(cuid())
+  komunitasId   String
+  komunitas     Komunitas   @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  channel       SaleChannel
+  buyerName     String      @db.VarChar(120)
+  // Tanggal penjualan (tanggal kalender WIB).
+  soldAt        DateTime    @db.Date
+  note          String?     @db.VarChar(300)
+  totalValue    Decimal     @db.Decimal(14, 2)
+  status        SaleStatus  @default(ACTIVE)
+  cancelReason  String?     @db.VarChar(300)
+  cancelledById String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdAt     DateTime    @default(now())
+
+  lines SaleLine[]
+
+  @@index([komunitasId, soldAt])
+  @@index([komunitasId, status])
+  @@map("sales")
+}
+
+model SaleLine {
+  id                 String            @id @default(cuid())
+  saleId             String
+  sale               Sale              @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  wasteCatalogItemId String
+  wasteCatalogItem   WasteCatalogItem  @relation(fields: [wasteCatalogItemId], references: [id])
+  // Salinan kode dan nama jenis saat dijual (riwayat tetap utuh walau katalog berubah).
+  sku                String
+  name               String
+  quantityKg         Decimal           @db.Decimal(12, 2)
+  pricePerKg         Decimal           @db.Decimal(12, 2)
+  value              Decimal           @db.Decimal(14, 2)
+
+  @@index([saleId])
+  @@index([wasteCatalogItemId])
+  @@map("sale_lines")
+}
+
+model CashSettlement {
+  id            String               @id @default(cuid())
+  komunitasId   String
+  komunitas     Komunitas            @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  createdById   String
+  totalReceived Decimal              @db.Decimal(12, 2)
+  status        CashSettlementStatus @default(CONFIRMED)
+  note          String?
+  confirmedAt   DateTime             @default(now())
+  cancelledAt   DateTime?
+  cancelledById String?
+  // Pengurus tahap 2: alasan batal (wajib di endpoint), tujuan, dan data timbang akhir di bank. Semua opsional agar alur lama tetap jalan.
+  cancelReason     String?                        @db.VarChar(300)
+  destinationType  CashSettlementDestinationType?
+  destinationName  String?                        @db.VarChar(100)
+  finalWeightKg    Decimal?                       @db.Decimal(12, 3)
+  bankPricePerKg   Decimal?                       @db.Decimal(12, 2)
+  bankTotalPrice   Decimal?                       @db.Decimal(12, 2)
+  receiptPhotoUrl  String?                        @db.VarChar(500)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  items CashSettlementItem[]
+
+  @@index([komunitasId, status, createdAt])
+  @@map("cash_settlements")
+}
+
+model CashSettlementItem {
+  id              String            @id @default(cuid())
+  settlementId    String
+  settlement      CashSettlement    @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  transactionId   String
+  transaction     WasteTransaction  @relation(fields: [transactionId], references: [id])
+  // What the system proposed (proportional share) vs. what the petugas confirmed.
+  suggestedAmount Decimal           @db.Decimal(12, 2)
+  finalAmount     Decimal           @db.Decimal(12, 2)
+  adjusted        Boolean           @default(false)
+  // Points before/after the settlement re-valued them to the final amount; null on settlements made
+  // before that existed (they only froze the rupiah amount and never marked the deposit paid).
+  pointsBefore    Int?
+  pointsAfter     Int?
+
+  @@index([settlementId])
+  @@index([transactionId])
+  @@map("cash_settlement_items")
+}
+
+// Records the previous name whenever a Komunitas is renamed, so a change history can be shown.
+model KomunitasNameHistory {
+  id          String    @id @default(cuid())
+  komunitasId String
+  komunitas   Komunitas @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  oldName     String
+  newName     String
+  changedById String?
+  changedBy   User?     @relation(fields: [changedById], references: [id])
+  changedAt   DateTime  @default(now())
+
+  @@index([komunitasId, changedAt])
+  @@map("komunitas_name_history")
+}
+
+enum FacilityHistoryAction {
+  ACTIVATED
+  DEACTIVATED
+}
+
+// One row per facility toggled on/off for a Komunitas, so admins can see when e.g.
+// PLASTIK went active → inactive → active again, not just the current `facilities` snapshot.
+model KomunitasFacilityHistory {
+  id          String                 @id @default(cuid())
+  komunitasId String
+  komunitas   Komunitas              @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  facility    WasteFacility
+  action      FacilityHistoryAction
+  changedById String?
+  changedBy   User?                  @relation(fields: [changedById], references: [id])
+  changedAt   DateTime               @default(now())
+
+  @@index([komunitasId, changedAt])
+  @@map("komunitas_facility_history")
+}
+
+model KomunitasMembership {
+  id          String           @id @default(cuid())
+  userId      String
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  komunitasId String
+  komunitas   Komunitas        @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  role        KomunitasRole
+  status      MembershipStatus @default(ACTIVE)
+  memberCode  String?          @unique
+  rtRw        String?
+  joinedAt    DateTime         @default(now())
+  // Anggota lama: bebas syarat minimal setoran untuk tarik tabungan. Anggota baru false sampai setoran VERIFIED mencapai ambang, atau ditandai Pengurus.
+  withdrawExempt Boolean       @default(false)
+  // Pengurus tahap 3: jejak nonaktif (alasan wajib 1..300, waktu, pelaku). Dikosongkan saat diaktifkan lagi.
+  deactivatedReason String?
+  deactivatedAt     DateTime?
+  deactivatedById   String?
+
+  transactionsAsPetugas  WasteTransaction[]  @relation("PetugasMembership")
+  transactionsAsAnggota  WasteTransaction[]  @relation("AnggotaMembership")
+  transactionsAsRecorder WasteTransaction[]  @relation("RecordedByMembership")
+  processingRecords      ProcessingRecord[]  @relation("ProcessingRecordRecorder")
+  pointsLedger          PointsLedgerEntry[]
+  savingsLedger         SavingsLedgerEntry[]
+  withdrawalRequests    SavingsWithdrawalRequest[]
+  redemptions           RewardRedemption[]
+  eventParticipations   EventParticipant[]
+  contactForKomunitas   Komunitas[]         @relation("KomunitasContact")
+  countedSessions       WeighSessionCounter[]
+  marketProductsOwned   MarketProduct[]     @relation("MarketProductOwner")
+  marketOrders          MarketOrder[]       @relation("MarketOrderBuyer")
+
+  @@unique([userId, komunitasId, role])
+  @@index([komunitasId, role])
+  @@map("komunitas_memberships")
+}
+
+// A user's self-service request to join a komunitas as ANGGOTA. Kept separate from
+// KomunitasMembership (which is FK'd from WasteTransaction/PointsLedgerEntry/etc. and must
+// only ever represent a real, approved membership) so pending/rejected requests never
+// pollute membership-derived stats.
+model KomunitasJoinRequest {
+  id           String                     @id @default(cuid())
+  userId       String
+  user         User                       @relation("KomunitasJoinRequestUser", fields: [userId], references: [id], onDelete: Cascade)
+  komunitasId  String
+  komunitas    Komunitas                  @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  status       KomunitasJoinRequestStatus @default(PENDING)
+  requestedAt  DateTime                   @default(now())
+  resolvedAt      DateTime?
+  resolvedById    String?
+  resolvedBy      User?                      @relation("KomunitasJoinRequestResolvedBy", fields: [resolvedById], references: [id])
+  // Keputusan tim No. 34: alasan penolakan permintaan bergabung (dipilih dari daftar baku atau ditulis sendiri oleh pengurus).
+  rejectionReason String?
+  // RT/RW pemohon (opsional); disalin ke KomunitasMembership.rtRw saat diterima bila anggota belum punya.
+  rtRw         String?                    @db.VarChar(20)
+
+  @@unique([userId, komunitasId])
+  @@index([komunitasId, status])
+  @@index([userId, status])
+  @@map("komunitas_join_requests")
+}
+
+// Keputusan tim No. 16: undangan anggota oleh pengurus yang harus diterima dulu oleh pemilik akun terdaftar.
+enum KomunitasInvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  EXPIRED
+}
+
+model KomunitasInvitation {
+  id          String                    @id @default(cuid())
+  komunitasId String
+  komunitas   Komunitas                 @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  invitedById String?
+  invitedBy   User?                     @relation("KomunitasInvitationInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  userId      String?
+  user        User?                     @relation("KomunitasInvitationUser", fields: [userId], references: [id], onDelete: Cascade)
+  email       String
+  role        KomunitasRole
+  rtRw        String?
+  status      KomunitasInvitationStatus @default(PENDING)
+  expiresAt   DateTime
+  respondedAt DateTime?
+  createdAt   DateTime                  @default(now())
+
+  @@index([komunitasId, status])
+  @@index([userId, status])
+  @@index([email, status])
+  @@map("komunitas_invitations")
+}
+
+model CommunityLink {
+  id                String              @id @default(cuid())
+  komunitasId       String
+  komunitas         Komunitas           @relation("LinkFrom", fields: [komunitasId], references: [id], onDelete: Cascade)
+  linkedKomunitasId String
+  linkedKomunitas   Komunitas           @relation("LinkTo", fields: [linkedKomunitasId], references: [id], onDelete: Cascade)
+  status            CommunityLinkStatus @default(PENDING)
+  specialization    String?
+  distanceKm        Float?
+  createdAt         DateTime            @default(now())
+
+  @@unique([komunitasId, linkedKomunitasId])
+  @@map("community_links")
+}
+
+// ===================== Waste catalog & pricing =====================
+
+// komunitasId null = the platform-wide reference catalog (admin-managed); non-null = that
+// komunitas's own catalog, managed by its PENGURUS. sku is unique per komunitas (see the
+// compound unique below); the migration also adds a partial unique index so sku stays
+// globally unique among the komunitasId-null reference rows too.
+model WasteCatalogItem {
+  id           String               @id @default(cuid())
+  komunitasId  String?
+  komunitas    Komunitas?           @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  sku          String
+  name         String
+  category     WasteCatalogCategory
+  uom          UnitOfMeasure
+  exampleHints String?
+  currentPrice Decimal?             @db.Decimal(12, 2)
+  status             CatalogItemStatus    @default(ACTIVE)
+  // Keputusan tim No. 41: terisi saat pengurus menonaktifkan/mengarsipkan item secara manual agar sinkronisasi fasilitas tidak menghidupkannya kembali.
+  manuallyDisabledAt DateTime?
+  priceTiers         Json?
+  sourceRef    String?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  priceHistory     WasteCatalogPriceHistory[]
+  scheduledPrices  WasteCatalogScheduledPrice[]
+  transactionLines WasteTransactionLine[]
+  saleLines        SaleLine[]
+
+  @@unique([komunitasId, sku])
+  @@index([category])
+  @@index([komunitasId])
+  @@map("waste_catalog_items")
+}
+
+model WasteCatalogPriceHistory {
+  id            String           @id @default(cuid())
+  itemId        String
+  item          WasteCatalogItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  // Keputusan tim No. 101: nullable agar harga kosong/belum diatur tercatat null ("belum bisa dinilai"), bukan Rp 0.
+  price         Decimal?         @db.Decimal(12, 2)
+  effectiveDate DateTime         @default(now())
+  changedById   String?
+  changedBy     User?            @relation(fields: [changedById], references: [id])
+
+  @@index([itemId, effectiveDate])
+  @@map("waste_catalog_price_history")
+}
+
+// Pengurus tahap 5 (keputusan pemilik 11 Des No. 11): harga katalog terjadwal ("berlaku mulai" di masa depan). Satu jadwal aktif per item
+// (appliedAt dan cancelledAt sama-sama NULL); jadwal baru membatalkan yang lama. Saat effectiveFrom tiba, harga diterapkan ke currentPrice
+// dan satu baris riwayat ditulis (setoran lama tidak dihitung ulang).
+model WasteCatalogScheduledPrice {
+  id            String           @id @default(cuid())
+  catalogItemId String
+  catalogItem   WasteCatalogItem @relation(fields: [catalogItemId], references: [id], onDelete: Cascade)
+  price         Decimal          @db.Decimal(12, 2)
+  priceTiers    Json?
+  effectiveFrom DateTime
+  createdById   String
+  createdBy     User             @relation("ScheduledPriceCreator", fields: [createdById], references: [id])
+  createdAt     DateTime         @default(now())
+  appliedAt     DateTime?
+  cancelledAt   DateTime?
+
+  @@index([catalogItemId, appliedAt, cancelledAt])
+  @@index([effectiveFrom])
+  @@map("waste_catalog_scheduled_prices")
+}
+
+// Pengurus tahap 5 (keputusan pemilik 11 Des No. 16): penanda "sudah ditinjau" pada anomali (anomali dihitung langsung dari data; id stabil = kind + refId).
+model AnomalyReview {
+  id           String    @id @default(cuid())
+  komunitasId  String
+  komunitas    Komunitas @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  kind         String    @db.VarChar(40)
+  refId        String    @db.VarChar(120)
+  reviewedById String
+  reviewedBy   User      @relation("AnomalyReviewer", fields: [reviewedById], references: [id])
+  reviewedAt   DateTime  @default(now())
+  note         String?   @db.VarChar(300)
+  // Pengurus tahap 5b: REVIEWED (sudah ditinjau, bawaan) atau DISMISSED (diabaikan dengan alasan: DATA_BENAR|SUDAH_DITANGANI|SALAH_DETEKSI|LAINNYA).
+  action       String    @default("REVIEWED") @db.VarChar(20)
+  reason       String?   @db.VarChar(30)
+  reasonText   String?   @db.VarChar(200)
+  // Admin A1 (keputusan D9): true bila yang meninjau admin global; Pengurus melihat label "Ditinjau Admin".
+  reviewedByAdmin Boolean @default(false)
+
+  @@unique([komunitasId, kind, refId])
+  @@index([komunitasId, reviewedAt])
+  @@map("anomaly_reviews")
+}
+
+// Admin A1 (keputusan D4): setelan global satu-baris-per-kunci (nilai JSON). Dipakai pertama kali untuk bawaan ambang anomali ('anomaly_rules').
+model AppSetting {
+  key         String   @id @db.VarChar(80)
+  value       Json
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+
+  @@map("app_settings")
+}
+
+// Admin A5 (keputusan A5-D3, 13 Des 2026): preset laporan per Admin (milik sendiri). Dijalankan manual lewat /reports/export; TANPA jadwal email.
+model SavedReport {
+  id        String   @id @default(cuid())
+  ownerId   String
+  owner     User     @relation("SavedReportOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  nama      String   @db.VarChar(80)
+  // Bagian laporan (nilai `bagian` di /reports/export), filter tersimpan (kunci dibatasi service), dan format ekspor (csv|xlsx|pdf).
+  bagian    String   @db.VarChar(40)
+  filter    Json
+  format    String   @db.VarChar(8)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId, createdAt])
+  @@map("saved_reports")
+}
+
+// ===================== Waste transactions (setoran) =====================
+// One shared header + line-item model covers all 9 waste types (Campur,
+// Insenerator, Plastik, Organik, Metal, Kertas, Kaca, Lain-lain, Bijih
+// Plastik). Type-specific fields (balance-check, kualitas grade, tingkat
+// kebasahan, yield rate, bentuk/warna output, tujuan distribusi, sumber
+// setoran) live in `metadata` rather than one table per waste type.
+
+model WasteTransaction {
+  id                  String               @id @default(cuid())
+  komunitasId         String
+  komunitas           Komunitas            @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  petugasMembershipId    String
+  petugasMembership      KomunitasMembership  @relation("PetugasMembership", fields: [petugasMembershipId], references: [id])
+  // Keputusan tim No. 43: keanggotaan pencatat sebenarnya (PENGURUS atau PETUGAS) sesuai peran aktif pencatat.
+  recordedByMembershipId String?
+  recordedByMembership   KomunitasMembership? @relation("RecordedByMembership", fields: [recordedByMembershipId], references: [id])
+  anggotaMembershipId    String?
+  anggotaMembership      KomunitasMembership? @relation("AnggotaMembership", fields: [anggotaMembershipId], references: [id])
+  // Primary/display type only (highest-value line's type) when lines span multiple waste
+  // types — per-type breakdown for stats lives on WasteTransactionLine.wasteType instead.
+  wasteType           WasteFacility
+  // Keputusan tim No. 36: mode imbalan komunitas saat setoran dicatat (tetap historis walau mode komunitas berubah).
+  rewardDisplay       RewardDisplay?
+  status              TransactionStatus    @default(SUBMITTED)
+  selfReported        Boolean              @default(false)
+  notes               String?
+  photoUrl            String?
+  totalWeightKg       Decimal              @db.Decimal(12, 2)
+  totalValue          Decimal              @default(0) @db.Decimal(12, 2)
+  // Points are recorded at verification; the rupiah value is derived (points x that month's
+  // ExchangeRate) and only frozen into `cashPaidAmount` when staff mark the cash as handed over.
+  cashPaidAt          DateTime?
+  cashPaidById        String?
+  cashPaidAmount      Decimal?             @db.Decimal(12, 2)
+  metadata            Json?
+  // Tanggal timbang sebenarnya (petugas boleh mengisi mundur, tidak boleh ke depan). Null pada data lama:
+  // semua pembacaan memakai weighedAt dengan cadangan createdAt.
+  weighedAt           DateTime?
+  // Keputusan tim No. 39: penanda soft-delete setoran; kueri daftar/detail/laporan/peringkat selalu menyaring deletedAt = null.
+  deletedAt           DateTime?
+  // Alasan hapus dan alasan tolak setoran (opsional). `metadata.rejection` tetap diisi untuk FE lama.
+  deleteReason        String?              @db.VarChar(300)
+  rejectionReason     String?              @db.VarChar(300)
+  // Kunci idempoten dari klien (S1): kirim ulang dengan kunci sama di komunitas yang sama mengembalikan setoran yang sudah ada.
+  // NULL tidak bentrok di indeks unik Postgres, sehingga setoran tanpa kunci berperilaku seperti dulu.
+  clientRequestId     String?              @db.VarChar(64)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  lines           WasteTransactionLine[]
+  pointsLedger    PointsLedgerEntry[]
+  settlementItems CashSettlementItem[]
+  views              WasteTransactionView[]
+  correctionRequests WasteTransactionCorrectionRequest[]
+
+  @@index([komunitasId, wasteType, createdAt])
+  @@index([komunitasId, deletedAt])
+  @@index([recordedByMembershipId])
+  @@unique([komunitasId, clientRequestId])
+  @@map("waste_transactions")
+}
+
+// PDF Ilham 6.5: penanda bahwa rekap sesi timbang komunitas pada tanggal WIB tertentu sudah dicek pengurus.
+model WeighSessionCheck {
+  id          String    @id @default(cuid())
+  komunitasId String
+  komunitas   Komunitas @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  sessionDate DateTime  @db.Date
+  checkedById String
+  checkedBy   User      @relation(fields: [checkedById], references: [id], onDelete: Restrict)
+  checkedAt   DateTime  @default(now())
+
+  @@unique([komunitasId, sessionDate])
+  @@index([komunitasId, sessionDate])
+  @@map("weigh_session_checks")
+}
+
+// Pengajuan koreksi setoran VERIFIED oleh Petugas; Pengurus menyetujui (menjalankan correctByStaff yang sama) atau menolak. Satu PENDING per setoran.
+// Total rupiah "di kertas" per komunitas+tanggal sesi timbang (dicatat Petugas/Pengurus untuk dicocokkan dengan total sistem). Baris dihapus bila total dikosongkan.
+model WeighSessionNote {
+  id          String    @id @default(cuid())
+  komunitasId String
+  komunitas   Komunitas @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  sessionDate DateTime  @db.Date
+  paperTotal  Int
+  updatedById String
+  updatedBy   User      @relation(fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([komunitasId, sessionDate])
+  @@map("weigh_session_notes")
+}
+
+// Pengurus tahap 4 (keputusan pemilik 11 Des No. 7): "Dihitung oleh" per sesi timbang (komunitas + tanggal), dipilih Pengurus dari
+// Petugas/Pengurus aktif. Tanpa baris = bawaan (pencatat sesi). Baris dihapus saat dikembalikan ke bawaan.
+model WeighSessionCounter {
+  id                    String               @id @default(cuid())
+  komunitasId           String
+  komunitas             Komunitas            @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  sessionDate           DateTime             @db.Date
+  countedByMembershipId String
+  countedByMembership   KomunitasMembership  @relation(fields: [countedByMembershipId], references: [id], onDelete: Cascade)
+  updatedById           String
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  @@unique([komunitasId, sessionDate])
+  @@index([countedByMembershipId])
+  @@map("weigh_session_counters")
+}
+
+// Penanda "sudah dibuka": staf yang pernah membuka rincian setoran (untuk chip "Baru" di Verifikasi).
+model WasteTransactionView {
+  id                 String           @id @default(cuid())
+  userId             String
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wasteTransactionId String
+  wasteTransaction   WasteTransaction @relation(fields: [wasteTransactionId], references: [id], onDelete: Cascade)
+  viewedAt           DateTime         @default(now())
+
+  @@unique([userId, wasteTransactionId])
+  @@index([wasteTransactionId])
+  @@map("waste_transaction_views")
+}
+
+model WasteTransactionCorrectionRequest {
+  id                 String                  @id @default(cuid())
+  wasteTransactionId String
+  wasteTransaction   WasteTransaction        @relation(fields: [wasteTransactionId], references: [id], onDelete: Cascade)
+  komunitasId        String
+  komunitas          Komunitas               @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  requestedById      String
+  requestedBy        User                    @relation("CorrectionRequestRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  // Body yang sama dengan PATCH /waste-transactions/:id/correct (UpdateSelfReportDto).
+  payload            Json
+  reason             String                  @db.VarChar(300)
+  status             CorrectionRequestStatus @default(PENDING)
+  decidedById        String?
+  decidedBy          User?                   @relation("CorrectionRequestDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt          DateTime?
+  decisionNote       String?                 @db.VarChar(300)
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  @@index([komunitasId, status, createdAt])
+  @@index([wasteTransactionId, status])
+  @@map("waste_transaction_correction_requests")
+}
+
+model WasteTransactionLine {
+  id            String            @id @default(cuid())
+  transactionId String
+  transaction   WasteTransaction  @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  catalogItemId String?
+  catalogItem   WasteCatalogItem? @relation(fields: [catalogItemId], references: [id])
+  material      String
+  // Own waste type per line, so one transaction can span several types (e.g. a self-report
+  // covering Plastik + Organik in one go). Resolved server-side from the line's own type or,
+  // for legacy single-type callers, inherited from the parent transaction's wasteType.
+  wasteType     WasteFacility
+  direction     LineDirection     @default(OUTPUT)
+  qty           Decimal           @db.Decimal(12, 3)
+  uom           UnitOfMeasure
+  unitPrice     Decimal           @default(0) @db.Decimal(12, 2)
+  subtotal      Decimal           @default(0) @db.Decimal(12, 2)
+
+  @@index([transactionId])
+  @@index([wasteType])
+  @@map("waste_transaction_lines")
+}
+
+// ===================== Points & rewards =====================
+
+model PointsLedgerEntry {
+  id            String              @id @default(cuid())
+  membershipId  String
+  membership    KomunitasMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  transactionId String?
+  transaction   WasteTransaction?   @relation(fields: [transactionId], references: [id])
+  redemptionId  String?
+  redemption    RewardRedemption?   @relation(fields: [redemptionId], references: [id])
+  type          PointsLedgerType
+  points        Int
+  balanceAfter  Int
+  description   String
+  createdAt     DateTime            @default(now())
+
+  @@index([membershipId, createdAt])
+  @@map("points_ledger_entries")
+}
+
+// Buku tabungan rupiah per keanggotaan. APPEND-ONLY: baris tidak pernah diubah atau dihapus oleh kode aplikasi.
+// Urutan buku ditentukan SEQ (bukan createdAt/occurredAt): untuk satu keanggotaan, seq diambil saat INSERT di bawah
+// advisory lock sehingga urutan seq = urutan commit. Dua indeks unik parsial ditulis tangan di migration.sql
+// (Prisma tidak bisa mengekspresikannya): satu SETORAN per sourceTransactionId, dan satu idempotencyKey per keanggotaan.
+enum SavingsEntryType {
+  SETORAN
+  SALDO_AWAL
+  PENARIKAN
+  KOREKSI
+}
+
+// Keputusan tim No. 1: pengajuan pencairan tabungan oleh warga lewat aplikasi. Yang disetujui
+// ditulis ke SavingsLedgerEntry tipe PENARIKAN dalam satu transaksi database.
+enum SavingsWithdrawalRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model SavingsWithdrawalRequest {
+  id              String                         @id @default(cuid())
+  membershipId    String
+  membership      KomunitasMembership            @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  komunitasId     String
+  komunitas       Komunitas                      @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  amount          Decimal                        @db.Decimal(14, 2)
+  status          SavingsWithdrawalRequestStatus @default(PENDING)
+  note            String?
+  requestedById   String
+  requestedBy     User                           @relation("WithdrawalRequestRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  processedById   String?
+  processedBy     User?                          @relation("WithdrawalRequestProcessor", fields: [processedById], references: [id], onDelete: SetNull)
+  processedAt     DateTime?
+  rejectionReason String?
+  savingsEntryId  String?                        @unique
+  createdAt       DateTime                       @default(now())
+  updatedAt       DateTime                       @updatedAt
+
+  @@index([komunitasId, status, createdAt])
+  @@index([membershipId, status, createdAt])
+  @@map("savings_withdrawal_requests")
+}
+
+model SavingsLedgerEntry {
+  id                  String              @id @default(cuid())
+  seq                 BigInt              @unique @default(autoincrement())
+  membershipId        String
+  membership          KomunitasMembership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  type                SavingsEntryType
+  // Bertanda: SETORAN positif, PENARIKAN negatif, KOREKSI bisa keduanya.
+  amount              Decimal             @db.Decimal(14, 2)
+  balanceAfter        Decimal             @db.Decimal(14, 2)
+  // Teks biasa TANPA foreign key: riwayat tetap utuh walau setoran dihapus.
+  sourceTransactionId String?
+  performedByUserId   String?
+  idempotencyKey      String?
+  note                String?
+  occurredAt          DateTime            @default(now())
+  createdAt           DateTime            @default(now())
+
+  @@index([membershipId, seq])
+  @@map("savings_ledger_entries")
+}
+
+model RewardCatalogItem {
+  id                String                  @id @default(cuid())
+  name              String
+  category          RewardCategory
+  // Keputusan tim No. 12: cara penyerahan (AMBIL_DI_KOMUNITAS / DIGITAL / PARTNER) dan info pengambilan/penyerahan ke warga.
+  fulfillmentMethod RewardFulfillmentMethod @default(AMBIL_DI_KOMUNITAS)
+  fulfillmentInfo   String?
+  costPoints        Int
+  stock             Int?
+  // Stok awal (tahap 6-7): diisi saat dibuat bila stok terbatas; naik bersama kenaikan stok. NULL = stok tanpa batas.
+  initialStock      Int?
+  imageUrl          String?
+  provider          String?
+  expiresAt         DateTime?
+  isFeatured        Boolean                 @default(false)
+  isActive          Boolean                 @default(true)
+  // Lingkup hadiah: NULL = global (dibuat Admin); terisi = hanya untuk anggota komunitas itu (dibuat Pengurus komunitas itu).
+  komunitasId       String?
+  komunitas         Komunitas?              @relation(fields: [komunitasId], references: [id], onDelete: Restrict)
+  // Pembuat hadiah (Pengurus tahap 6). NULL pada hadiah lama (sebelum kolom ini): hadiah komunitas lama tetap dikelola Pengurus komunitasnya.
+  createdById       String?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  redemptions RewardRedemption[]
+
+  @@index([komunitasId])
+  @@map("reward_catalog_items")
+}
+
+model RewardRedemption {
+  id            String              @id @default(cuid())
+  membershipId  String
+  membership    KomunitasMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  rewardId      String
+  reward        RewardCatalogItem   @relation(fields: [rewardId], references: [id])
+  pointsSpent   Int
+  status        RedemptionStatus    @default(PENDING)
+  redeemedAt    DateTime            @default(now())
+  fulfilledAt   DateTime?
+  fulfilledById String?
+  cancelledAt   DateTime?
+  cancelledById String?
+  cancelReason  String?
+  deliveryNote  String?
+  // Kode penukaran unik (mis. TKR-7K2M9Q) yang ditunjukkan anggota ke Pengurus; dibuat server. NULL untuk penukaran lama (sebelum kolom ini).
+  code          String?             @unique
+
+  pointsLedger PointsLedgerEntry[]
+
+  @@index([status, redeemedAt])
+  @@map("reward_redemptions")
+}
+
+// ===================== Community feed & moderation =====================
+
+model CommunityPost {
+  id               String           @id @default(cuid())
+  komunitasId      String?
+  komunitas        Komunitas?       @relation(fields: [komunitasId], references: [id])
+  authorId         String
+  author           User             @relation(fields: [authorId], references: [id])
+  content          String
+  mediaUrls        String[]
+  likeCount        Int              @default(0)
+  status           ModerationStatus @default(APPROVED)
+  // Set when an admin changes the status from the moderation console — who acted, when, and why.
+  moderatedById    String?
+  moderatedBy      User?            @relation("CommunityPostModeratedBy", fields: [moderatedById], references: [id])
+  moderatedAt      DateTime?
+  moderationReason String?
+  editedAt         DateTime?
+  // Sematan: waktu dan pelaku (Pengurus komunitas atau Admin). NULL = tidak disematkan. Sematan tampil di atas feed.
+  pinnedAt         DateTime?
+  pinnedById       String?
+  postType         CommunityPostType @default(KABAR_WARGA)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  comments PostComment[]
+  likes    PostLike[]
+
+  @@index([komunitasId, createdAt])
+  @@index([komunitasId, pinnedAt])
+  @@map("community_posts")
+}
+
+model PostLike {
+  id        String        @id @default(cuid())
+  postId    String
+  post      CommunityPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime      @default(now())
+
+  @@unique([postId, userId])
+  @@index([postId])
+  @@map("post_likes")
+}
+
+model PostComment {
+  id        String           @id @default(cuid())
+  postId    String
+  post      CommunityPost    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User             @relation(fields: [authorId], references: [id])
+  parentId  String?
+  parent    PostComment?     @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   PostComment[]    @relation("CommentReplies")
+  content   String
+  likeCount Int              @default(0)
+  status           ModerationStatus @default(APPROVED)
+  moderationReason String?
+  // Pengurus tahap 6: siapa dan kapan komentar disembunyikan (NULL pada komentar yang disembunyikan sebelum kolom ini).
+  moderatedById    String?
+  moderatedAt      DateTime?
+  isDeleted        Boolean          @default(false)
+  editedAt  DateTime?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  likes CommentLike[]
+
+  @@index([postId])
+  @@index([parentId])
+  @@map("post_comments")
+}
+
+model CommentLike {
+  id        String      @id @default(cuid())
+  commentId String
+  comment   PostComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime    @default(now())
+
+  @@unique([commentId, userId])
+  @@index([commentId])
+  @@map("comment_likes")
+}
+
+model KomunitasRating {
+  id          String    @id @default(cuid())
+  komunitasId String
+  komunitas   Komunitas @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User      @relation(fields: [authorId], references: [id])
+  score       Int
+  comment     String?
+  createdAt   DateTime  @default(now())
+
+  @@index([komunitasId])
+  @@map("komunitas_ratings")
+}
+
+model ModerationQueueItem {
+  id           String               @id @default(cuid())
+  targetType   ModerationTargetType
+  targetId     String
+  reportReason String
+  reportedById String?
+  status       ModerationStatus     @default(PENDING)
+  reviewedById String?
+  reviewedBy   User?                @relation("ModerationReviewedBy", fields: [reviewedById], references: [id])
+  reviewedAt   DateTime?
+  createdAt    DateTime             @default(now())
+
+  @@index([status])
+  @@map("moderation_queue_items")
+}
+
+// ===================== Content: knowledge hub & events =====================
+
+// PR 3 (Pengetahuan). Kolom baru ADDITIVE; `body` TIDAK dihapus atau diubah (konten lama tetap terbaca lewat body bila `content` kosong).
+enum KnowledgeKind {
+  ARTIKEL
+  PANDUAN
+  SOP
+  FAQ
+}
+
+enum KnowledgeVisibility {
+  PUBLIK
+  KHUSUS_ANGGOTA
+}
+
+enum KnowledgeStatus {
+  DRAFT
+  TAYANG
+  ARSIP
+}
+
+model KnowledgeArticle {
+  id            String              @id @default(cuid())
+  title         String
+  slug          String              @unique
+  body          String
+  coverImageUrl String?
+  imageUrls     String[]            @default([])
+  tags          String[]
+  isPublished   Boolean             @default(false)
+  publishedAt   DateTime?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  kind          KnowledgeKind       @default(ARTIKEL)
+  visibility    KnowledgeVisibility @default(KHUSUS_ANGGOTA)
+  status        KnowledgeStatus     @default(DRAFT)
+  // Komunitas pemilik; null = milik pusat.
+  komunitasId   String?
+  komunitas     Komunitas?          @relation(fields: [komunitasId], references: [id], onDelete: Restrict)
+  // PDF Ilham 7 & 7.1 (F3): penulis konten (membatasi visibilitas draft) dan siapa yang menayangkan.
+  authorId      String?
+  publishedById String?
+  summary       String?
+  // `{ v: 1, blocks: [...] }` divalidasi dan dibangun ulang di server; null = pakai `body` (konten lama).
+  content       Json?
+  // Gabungan judul, ringkasan, teks blok, tag, dan nama kode (huruf kecil) untuk pencarian teks biasa.
+  searchText    String              @default("")
+  // Urutan tampil (dipakai FAQ).
+  sortOrder     Int                 @default(0)
+  wasteCodes    KnowledgeArticleWasteCode[]
+
+  @@index([status, visibility, kind])
+  @@map("knowledge_articles")
+}
+
+// Relasi banyak-ke-banyak ke kode katalog sampah (`sku`). Memakai kode, bukan id item, karena baris katalog disalin per komunitas.
+model KnowledgeArticleWasteCode {
+  articleId String
+  article   KnowledgeArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  code      String
+
+  @@id([articleId, code])
+  @@index([code])
+  @@map("knowledge_article_waste_codes")
+}
+
+model Event {
+  id           String    @id @default(cuid())
+  title        String
+  description  String
+  location     String?
+  startsAt     DateTime
+  endsAt       DateTime?
+  pointsReward    Int       @default(0)
+  // Keputusan tim No. 13: menandai poin event sudah dibagikan sekali (anti pembagian ganda & balapan).
+  pointsAwardedAt DateTime?
+  capacity        Int?
+  // Lingkup event: NULL = global (dibuat Admin); terisi = hanya untuk anggota komunitas itu (dibuat Pengurus komunitas itu).
+  komunitasId     String?
+  komunitas       Komunitas? @relation(fields: [komunitasId], references: [id], onDelete: Restrict)
+  // Pembatalan (event tetap tersimpan; pendaftar diberi tahu). cancelledAt NULL = tidak dibatalkan.
+  cancelledAt     DateTime?
+  cancelReason    String?   @db.VarChar(300)
+  cancelledById   String?
+  // "Yang perlu dibawa": teks bebas, satu butir per baris.
+  bringItems      String?
+  // Pembuat event (penyelenggara). NULL pada event lama.
+  createdById     String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  participants EventParticipant[]
+
+  @@index([komunitasId, startsAt])
+  @@map("events")
+}
+
+model EventParticipant {
+  id            String              @id @default(cuid())
+  eventId       String
+  event         Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  membershipId  String
+  membership    KomunitasMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  registeredAt  DateTime            @default(now())
+  // Keputusan tim No. 37: poin event hanya diberikan kepada peserta yang ditandai memenuhi syarat oleh pengurus/admin.
+  qualifiedAt   DateTime?
+  qualifiedById String?
+  // Pengingat 24 jam sebelum event; terisi sekali saat diklaim (anti kirim ganda).
+  reminderSentAt DateTime?
+
+  @@unique([eventId, membershipId])
+  @@map("event_participants")
+}
+
+// ===================== Notifications & audit =====================
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String
+  isRead    Boolean          @default(false)
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  diff       Json?
+  createdAt  DateTime @default(now())
+  // O7/AD2: komunitas konteks entri. NULL = entri lama atau lintas komunitas (hanya Super Admin yang membacanya).
+  // Relasi opsional, onDelete SetNull: menghapus komunitas tidak boleh menghapus jejak audit.
+  komunitasId String?
+  komunitas   Komunitas? @relation(fields: [komunitasId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([komunitasId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// Platform-wide point-earning rules (a single row, id "default"). Admin-editable; changing it never rewrites points already given.
+model PointRule {
+  id              String   @id @default("default")
+  pointsPerKg     Int      @default(3)
+  keaktifanPoints Int      @default(1)
+  eventPoints     Int      @default(1)
+  updatedById     String?
+  updatedAt       DateTime @updatedAt
+
+  @@map("point_rules")
+}
+
+// ===================== Pasar (PR 4) =====================
+// Pembayaran, ongkir, dan pengambilan terjadi di luar aplikasi: tidak ada uang/ledger di sini. Keranjang hanya di perangkat (tanpa tabel).
+
+enum MarketProductStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+}
+
+enum MarketProductCategory {
+  OLAHAN
+  PILAHAN
+}
+
+enum MarketOwnerType {
+  KOMUNITAS
+  ANGGOTA
+}
+
+enum MarketOrderStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  REJECTED
+  CANCELLED
+}
+
+// Produk milik komunitas atau anggota; hanya Pengurus komunitas yang menulis. Tidak pernah dihapus (dinonaktifkan) karena baris pesanan merujuknya.
+// CHECK di database: stock >= 0 dan price > 0 (migrasi 20261119120000_pasar).
+model MarketProduct {
+  id                String                @id @default(cuid())
+  komunitasId       String
+  komunitas         Komunitas             @relation(fields: [komunitasId], references: [id], onDelete: Restrict)
+  ownerType         MarketOwnerType       @default(KOMUNITAS)
+  ownerMembershipId String?
+  ownerMembership   KomunitasMembership?  @relation("MarketProductOwner", fields: [ownerMembershipId], references: [id], onDelete: SetNull)
+  name              String
+  description       String?
+  category          MarketProductCategory @default(OLAHAN)
+  unit              String
+  price             Decimal               @db.Decimal(12, 2)
+  stock             Int                   @default(0)
+  photoUrl          String?
+  // Penanda "Dari olahan": produk dibuat dari hasil pengolahan sampah komunitas sendiri.
+  fromProcessing    Boolean               @default(false)
+  status            MarketProductStatus   @default(DRAFT)
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  orderLines MarketOrderLine[]
+  // Catatan hasil olahan yang digabung menjadi produk ini (Pengurus tahap 7).
+  processingRecords MarketProductProcessingRecord[]
+
+  @@index([komunitasId, status])
+  @@index([ownerMembershipId])
+  @@map("market_products")
+}
+
+// Satu pesanan = banyak baris, satu status. Nomor `PSN-YYMM-0001` unik per komunitas. `idempotencyKey` unik per pembeli.
+model MarketOrder {
+  id                String              @id @default(cuid())
+  komunitasId       String
+  komunitas         Komunitas           @relation(fields: [komunitasId], references: [id], onDelete: Restrict)
+  orderNumber       String
+  buyerMembershipId String
+  buyerMembership   KomunitasMembership @relation("MarketOrderBuyer", fields: [buyerMembershipId], references: [id], onDelete: Restrict)
+  // Salinan nama pembeli saat kirim (riwayat tetap terbaca walau akun berubah). Nomor telepon TIDAK disalin.
+  buyerName             String
+  // PDF Ilham 4.1 (F2): diisi bila pesanan dicatat langsung oleh Pengurus/admin atas nama anggota.
+  createdByMembershipId String?
+  createdByUserId       String?
+  status                MarketOrderStatus   @default(PENDING)
+  note              String?
+  // Alasan tolak/batal (opsional, maks 300 karakter) dan siapa yang membatalkan.
+  statusReason      String?
+  cancelledBy       String?
+  idempotencyKey    String
+  totalAmount       Decimal             @db.Decimal(14, 2)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  confirmedAt       DateTime?
+  completedAt       DateTime?
+  rejectedAt        DateTime?
+  cancelledAt       DateTime?
+
+  lines MarketOrderLine[]
+
+  @@unique([komunitasId, orderNumber])
+  @@unique([buyerMembershipId, idempotencyKey])
+  @@index([komunitasId, status, createdAt])
+  @@index([buyerMembershipId, createdAt])
+  @@map("market_orders")
+}
+
+// Nama, satuan, dan harga disalin dari produk saat kirim (snapshot); harga dari klien tidak pernah dipercaya.
+model MarketOrderLine {
+  id          String        @id @default(cuid())
+  orderId     String
+  order       MarketOrder   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  product     MarketProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productName String
+  unit        String
+  unitPrice   Decimal       @db.Decimal(12, 2)
+  qty         Int
+  subtotal    Decimal       @db.Decimal(14, 2)
+
+  @@unique([orderId, productId])
+  @@index([productId])
+  @@map("market_order_lines")
+}
+
+// Penghitung nomor pesanan per komunitas per bulan (YYMM, WIB). Dinaikkan atomik dengan INSERT ... ON CONFLICT DO UPDATE di transaksi pembuatan pesanan.
+model MarketOrderCounter {
+  komunitasId String
+  period      String
+  lastSeq     Int
+
+  @@id([komunitasId, period])
+  @@map("market_order_counters")
+}
+
+
+// Catat hasil olahan (HANDOFF 09 bagian 12): jenis olahan per komunitas dan catatan produksinya.
+model ProcessingType {
+  id          String             @id @default(cuid())
+  komunitasId String
+  komunitas   Komunitas          @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  name        String
+  // Frame hanya kg; kolom teks supaya satuan lain bisa menyusul tanpa migrasi.
+  unit        String             @default("KG")
+  active      Boolean            @default(true)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  records     ProcessingRecord[]
+
+  @@unique([komunitasId, name])
+  @@map("processing_types")
+}
+
+model ProcessingRecord {
+  id                     String                @id @default(cuid())
+  komunitasId            String
+  komunitas              Komunitas             @relation(fields: [komunitasId], references: [id], onDelete: Cascade)
+  typeId                 String
+  type                   ProcessingType        @relation(fields: [typeId], references: [id])
+  quantityKg             Decimal               @db.Decimal(12, 2)
+  // Tanggal produksi (tanggal kalender WIB).
+  recordedOn             DateTime              @db.Date
+  note                   String?               @db.VarChar(300)
+  recordedByMembershipId String
+  recordedByMembership   KomunitasMembership   @relation("ProcessingRecordRecorder", fields: [recordedByMembershipId], references: [id])
+  createdById            String
+  createdBy              User                  @relation("ProcessingRecordCreatedBy", fields: [createdById], references: [id])
+  // Kunci idempoten dari klien (opsional); NULL tidak bentrok di indeks unik Postgres.
+  clientRequestId        String?               @db.VarChar(64)
+  createdAt              DateTime              @default(now())
+  deletedAt              DateTime?
+  // Pengurus tahap 6 (keputusan pemilik 12 Des No. 9): alasan hapus (wajib saat hapus), siapa yang menghapus, dan waktu koreksi terakhir.
+  deletedReason          String?               @db.VarChar(300)
+  deletedById            String?
+  correctedAt            DateTime?
+
+  corrections            ProcessingRecordCorrection[]
+  // Satu catatan boleh dipakai beberapa produk selama total usedKg <= quantityKg.
+  productLinks           MarketProductProcessingRecord[]
+
+  @@unique([komunitasId, clientRequestId])
+  @@index([komunitasId, recordedOn])
+  @@map("processing_records")
+}
+
+// Riwayat koreksi catatan hasil olahan: nilai sebelum/sesudah (JSON), alasan, pelaku.
+model ProcessingRecordCorrection {
+  id            String           @id @default(cuid())
+  recordId      String
+  record        ProcessingRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  before        Json
+  after         Json
+  reason        String           @db.VarChar(300)
+  correctedById String
+  createdAt     DateTime         @default(now())
+
+  @@index([recordId, createdAt])
+  @@map("processing_record_corrections")
+}
+
+// Tautan produk Pasar ke catatan olahan yang menjadi bahannya. Satu catatan boleh dipakai beberapa produk: usedKg = bagian (kg) yang dipakai
+// produk ini; total usedKg semua tautan catatan tidak boleh melebihi quantityKg catatan (dijaga service di bawah advisory lock per komunitas).
+model MarketProductProcessingRecord {
+  id          String           @id @default(cuid())
+  productId   String
+  product     MarketProduct    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  recordId    String
+  record      ProcessingRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  usedKg      Decimal          @db.Decimal(12, 2)
+  createdById String
+  createdAt   DateTime         @default(now())
+
+  @@unique([productId, recordId])
+  @@index([productId])
+  @@index([recordId])
+  @@map("market_product_processing_records")
+}

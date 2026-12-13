@@ -1,0 +1,83 @@
+name: CI Backend
+
+on:
+  push:
+    branches: [main, RevisiV1]
+  pull_request:
+    branches: [main, RevisiV1]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rumahpilah_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rumahpilah_test?schema=public
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check packages/types sync
+        run: node scripts/check-types-sync.mjs
+
+      - name: Migrate test database
+        run: pnpm --filter @green-community/database exec prisma migrate deploy
+
+      - name: Type-check
+        run: pnpm type-check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Run all backend test suites
+        run: |
+          pnpm test:akses
+          pnpm test:auth
+          pnpm test:knowledge
+          pnpm test:market
+          pnpm test:setoran
+          pnpm test:sesi
+          pnpm test:tanpa-logout
+          pnpm test:fitur
+          pnpm test:risiko
+          pnpm test:metrik
+          pnpm test:tampilan
+          pnpm test:buntu
+          pnpm test:status-akun
+          pnpm test:notifikasi
+          pnpm test:sisir
+          pnpm test:admin
+          pnpm test:savings
+          pnpm test:keputusan-b1
+          pnpm test:keputusan-b2
+          pnpm test:keputusan-c
+          pnpm test:keputusan-dev
+          pnpm test:hadiah
