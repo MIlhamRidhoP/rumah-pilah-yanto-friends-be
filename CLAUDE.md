@@ -37,7 +37,7 @@ docker compose up -d  # redis + minio (S3-compatible object storage) for local d
 
 Local Postgres: `localhost:5432`, database **`rumahpilah`** (kontainer Docker `rumahpilah-postgres`; kredensial ada di `.env`, lihat "Database" di bawah).
 
-Demo logins (seeded): `admin@greencommunity.id` (REGIONAL_ADMIN), `petugas@tpsmelati.id`, `komunitas@tpsmelati.id` (PENGURUS), `agus.s@gmail.com`. Passwords come from `SEED_ADMIN_PASSWORD` / `SEED_PETUGAS_PASSWORD` / `SEED_PENGURUS_PASSWORD` / `SEED_ANGGOTA_PASSWORD` in `.env` (random per seed run if unset; existing users are not updated by re-seeding).
+Demo logins (seeded): `admin@rumahpilah.test` (REGIONAL_ADMIN), `petugas@melati.test`, `komunitas@melati.test` (PENGURUS), `agus@warga.test`. Passwords come from `SEED_ADMIN_PASSWORD` / `SEED_PETUGAS_PASSWORD` / `SEED_PENGURUS_PASSWORD` / `SEED_ANGGOTA_PASSWORD` in `.env` (random per seed run if unset; existing users are not updated by re-seeding).
 
 ## Database
 

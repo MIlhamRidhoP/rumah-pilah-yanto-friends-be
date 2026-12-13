@@ -101,18 +101,20 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ## Seed
 
-`pnpm db:seed` (idempoten) membuat komunitas `melati-hijau` beserta katalog sampah, reward, dan 4 akun:
+Semua identitas seed fiktif: email memakai domain cadangan `.test` (tidak bisa didaftarkan, jadi tidak ada orang nyata di baliknya) dan nomor HP berpola `0800-0000-00xx`. Seed menolak berjalan bila `NODE_ENV=production`.
 
-| Email | Peran | Password |
-|---|---|---|
-| `admin@greencommunity.id` | Admin regional | nilai `SEED_ADMIN_PASSWORD` |
-| `komunitas@tpsmelati.id` | Pengurus | nilai `SEED_PENGURUS_PASSWORD` |
-| `petugas@tpsmelati.id` | Petugas | nilai `SEED_PETUGAS_PASSWORD` |
-| `agus.s@gmail.com` | Anggota | nilai `SEED_ANGGOTA_PASSWORD` |
+### Seed inti: `pnpm db:seed` (idempoten)
 
-Password ini hanya contoh untuk database lokal dan tidak boleh dipakai di server mana pun.
+Membuat komunitas `melati-hijau` beserta katalog sampah, reward, dua event, dan 4 akun:
 
-Password diambil dari variabel `SEED_ADMIN_PASSWORD`, `SEED_PENGURUS_PASSWORD`, `SEED_PETUGAS_PASSWORD`, `SEED_ANGGOTA_PASSWORD`. Set di sesi terminal **sebelum** seed. Contoh PowerShell:
+| Email | Peran | Komunitas | Sandi |
+|---|---|---|---|
+| `admin@rumahpilah.test` | Admin regional (wilayah Antapani; juga dikenali sebagai Super Admin lewat `SUPER_ADMIN_EMAIL`) | - | `SEED_ADMIN_PASSWORD` |
+| `komunitas@melati.test` | Pengurus (+ Anggota) | melati-hijau | `SEED_PENGURUS_PASSWORD` |
+| `petugas@melati.test` | Petugas (+ Anggota) | melati-hijau | `SEED_PETUGAS_PASSWORD` |
+| `agus@warga.test` | Anggota | melati-hijau | `SEED_ANGGOTA_PASSWORD` |
+
+Atur sandi di sesi terminal **sebelum** seed. Contoh PowerShell:
 
 ```powershell
 $env:SEED_ADMIN_PASSWORD = "<isi-sandi-kuat-sendiri>"
@@ -122,17 +124,40 @@ $env:SEED_ANGGOTA_PASSWORD = "<isi-sandi-kuat-sendiri>"
 pnpm db:seed
 ```
 
-Bila variabel kosong, password dibuat acak dan **tidak dicetak** (akun tak bisa dipakai login sampai Anda mengaturnya dengan `pnpm reset:password <email> <password-baru>`). Karena seed memakai *upsert* tanpa menimpa, akun yang sudah ada tidak berubah password-nya saat seed diulang.
+Bila variabel kosong, sandi dibuat acak dan **tidak dicetak** (akun tak bisa dipakai login sampai Anda mengaturnya dengan `pnpm reset:password <email> <password-baru>`). Seed memakai *upsert* tanpa menimpa, jadi akun yang sudah ada tidak berubah sandinya saat seed diulang.
 
-`pnpm db:seed:demo` (jalankan setelah `db:seed`, hanya untuk lokal/staging) menambah 4 komunitas demo, satu pengurus kedua untuk `melati-hijau`, riwayat setoran, dan data contoh. Akun yang ditambahkan (lihat [packages/database/prisma/seed-demo.ts](packages/database/prisma/seed-demo.ts)):
+### Seed demo: `pnpm db:seed:demo` (idempoten, jalankan setelah `db:seed`)
 
-- `siti.aminah@tpsmelati.id` (pengurus kedua melati-hijau)
-- Sumber Hidup: `komunitas@sumberhidup.id`, `petugas@sumberhidup.id`, `anggota@sumberhidup.id`
-- Cibaduyut Berdaya: `komunitas@cibaduyut.id`, `petugas@cibaduyut.id`, `anggota@cibaduyut.id`
-- Buah Batu Lestari: `komunitas@buahbatu.id`, `petugas@buahbatu.id`, `anggota@buahbatu.id`
-- Sukajadi Bersih: `komunitas@sukajadi.id`, `petugas@sukajadi.id`, `anggota@sukajadi.id`
+Hanya untuk lokal/uji. **JANGAN dijalankan di server publik atau yang dapat diakses orang lain**: akun demo memakai sandi bersama yang bawaannya publik.
 
-Password akun demo ini tertanam di kode; lihat konstanta `DEMO_KOMUNITAS_PASSWORD` di [seed-helpers.ts](packages/database/prisma/seed-helpers.ts). Akun demo hanya boleh dipakai di lokal. Jangan jalankan `db:seed:demo` di production.
+Sandi semua akun demo di bawah ini dibaca dari `SEED_DEMO_PASSWORD`. Bila kosong dan `NODE_ENV` bukan `production`, dipakai bawaan `Demo#2026`. Pola ini beda dari akun inti (yang acak bila kosong) supaya penguji bisa langsung masuk. Atur sebelum seed pertama; akun yang sudah ada tidak diubah saat seed diulang. Lihat `resolveDemoPassword` di [seed-helpers.ts](packages/database/prisma/seed-helpers.ts).
+
+| Email | Peran | Komunitas |
+|---|---|---|
+| `siti.aminah@melati.test` | Pengurus kedua (+ Anggota) | melati-hijau |
+| `komunitas@sumberhidup.test` | Pengurus (+ Anggota) | Sumber Hidup (status PENDING) |
+| `petugas@sumberhidup.test` | Petugas (+ Anggota) | Sumber Hidup |
+| `anggota@sumberhidup.test` | Anggota | Sumber Hidup |
+| `komunitas@cibaduyut.test` | Pengurus (+ Anggota) | Cibaduyut Berdaya |
+| `petugas@cibaduyut.test` | Petugas (+ Anggota) | Cibaduyut Berdaya |
+| `anggota@cibaduyut.test` | Anggota | Cibaduyut Berdaya |
+| `komunitas@buahbatu.test` | Pengurus (+ Anggota) | Buah Batu Lestari |
+| `petugas@buahbatu.test` | Petugas (+ Anggota) | Buah Batu Lestari |
+| `anggota@buahbatu.test` | Anggota | Buah Batu Lestari |
+| `komunitas@sukajadi.test` | Pengurus (+ Anggota) | Sukajadi Bersih |
+| `petugas@sukajadi.test` | Petugas (+ Anggota) | Sukajadi Bersih |
+| `anggota@sukajadi.test` | Anggota | Sukajadi Bersih |
+
+Data yang ikut dibuat (kode: [seed-demo.ts](packages/database/prisma/seed-demo.ts)):
+
+- 4 komunitas tambahan, tautan antarkomunitas, riwayat setoran, satu setoran contoh dan satu pendaftaran event.
+- Di `melati-hijau` (mode imbalan diubah ke `BOTH` supaya tabungan rupiah dan poin sama-sama bisa dicoba), untuk `agus@warga.test`:
+  - Buku tabungan: saldo awal, setoran, satu pencairan disetujui; pengajuan pencairan satu menunggu dan satu ditolak. Saldo tidak pernah minus.
+  - Penukaran hadiah: satu menunggu diambil, satu selesai; buku poin (REDEEM) sesuai saldo.
+  - Feed komunitas: pengumuman tersemat, kabar warga, suka, dan komentar.
+  - Pasar: produk (aktif dan draf) dan satu pesanan menunggu.
+
+Catatan: migrasi lama (`20260806200000_set_demo_account_passwords`, `20260807090000_update_admin_password`) menyebut email seed lama; pada database baru tanpa email itu migrasi tersebut tidak mengubah apa pun.
 
 ## Memastikan backend hidup
 
@@ -208,11 +233,11 @@ Satu modul per domain: `Controller → Service → DTO → PrismaService`. Akses
 - **Email belum dikonfigurasi di lokal.** Tanpa `SMTP_*` atau `RESEND_API_KEY`, `MailService` hanya mencatat peringatan (`Mail belum dikonfigurasi — melewati email ...`) dan melewati pengiriman.
 - **Verifikasi akun baru secara lokal.** Dari pemeriksaan kode:
   - Login **tidak** mensyaratkan `emailVerifiedAt`, jadi akun baru tetap bisa masuk meski email tidak terkirim.
-  - Saat email belum dikonfigurasi, kode OTP (verifikasi email dan reset password) diganti konstanta tetap `DEV_STATIC_OTP` di [src/auth/auth.constants.ts](src/auth/auth.constants.ts), sehingga alur OTP tetap bisa diuji lewat endpoint verifikasi.
+  - Saat email belum dikonfigurasi, kode OTP (verifikasi email dan reset password) tetap acak dan tidak terkirim. Untuk uji lokal, setel `ALLOW_STATIC_OTP=true` di `.env` (hanya berlaku bila `NODE_ENV` bukan `production`) supaya kode menjadi konstanta `DEV_STATIC_OTP` di [src/auth/auth.constants.ts](src/auth/auth.constants.ts), sehingga alur OTP tetap bisa diuji lewat endpoint verifikasi.
   - Alternatif: jalankan `pnpm db:studio`, buka tabel `users`, lalu isi kolom `emailVerifiedAt` dengan waktu saat ini.
   - Pengurus komunitas baru tetap tidak bisa login sebelum komunitasnya disetujui admin (`verificationStatus = APPROVED`); setujui lewat akun admin regional atau ubah di Prisma Studio.
 - **Redis belum dipakai.** `docker-compose.yml` hanya berisi Redis dan `REDIS_URL` hanya divalidasi; tidak ada kode yang memakainya. Anda tidak perlu menjalankannya.
-- **Migrasi lama menanam password demo.** Migrasi `20260806200000_set_demo_account_passwords` dan `20260807090000_update_admin_password` menimpa hash password akun demo (termasuk `admin@greencommunity.id`) bila akunnya ada. **Jangan jalankan migrasi ini di lingkungan selain lokal**, atau segera ganti password akun tersebut sesudahnya.
+- **Migrasi lama menanam password demo.** Migrasi `20260806200000_set_demo_account_passwords` dan `20260807090000_update_admin_password` menimpa hash password akun demo (email lama `admin@greencommunity.id` dan sejenisnya; seed kini memakai email `.test`) bila akunnya ada. **Jangan jalankan migrasi ini di lingkungan selain lokal**, atau segera ganti password akun tersebut sesudahnya.
 - Integrasi DLH sepenuhnya mock (`DLH_SYNC_MOCK`).
 
 ## Pemecahan masalah

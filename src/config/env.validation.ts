@@ -24,6 +24,11 @@ class EnvironmentVariables {
   @IsString()
   MFA_SECRET_ENCRYPTION_KEY?: string;
 
+  // 'true' = OTP tetap 123456 saat email belum dikonfigurasi. Hanya lokal/uji; diabaikan bila NODE_ENV=production.
+  @IsOptional()
+  @IsString()
+  ALLOW_STATIC_OTP?: string;
+
   @IsOptional()
   @IsString()
   JWT_REFRESH_TTL = '7d';

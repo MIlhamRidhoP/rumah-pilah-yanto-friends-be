@@ -367,7 +367,9 @@ export class WasteTransactionsService {
   ): Promise<void> {
     if (isPengurus && !user.globalRole) return;
     // Admin A3-D3: jendela koreksi Admin global = 365 hari (sama dengan bawaan batas Pengurus); Petugas memakai batas komunitas.
-    const correctionLimitDays = user.globalRole ? ADMIN_CORRECTION_WINDOW_DAYS : (await this.staffLimits(tx.komunitasId)).correctionLimitDays;
+    const correctionLimitDays = user.globalRole
+      ? ADMIN_CORRECTION_WINDOW_DAYS
+      : (await this.staffLimits(tx.komunitasId)).correctionLimitDays;
     let since = tx.weighedAt ?? tx.createdAt;
     let label = 'tanggal timbang';
     if (tx.status === 'VERIFIED') {
@@ -1820,10 +1822,17 @@ export class WasteTransactionsService {
       }
     }
     for (const [komunitasId, n] of okByKomunitas) {
-      await notifyPengurusAdminChange(this.prisma, user, komunitasId, `verifikasi massal setoran (${n} setoran)`, 'diverifikasi oleh Admin', {
-        action: 'WASTE_TRANSACTION_BULK_VERIFIED_BY_ADMIN',
-        count: n
-      });
+      await notifyPengurusAdminChange(
+        this.prisma,
+        user,
+        komunitasId,
+        `verifikasi massal setoran (${n} setoran)`,
+        'diverifikasi oleh Admin',
+        {
+          action: 'WASTE_TRANSACTION_BULK_VERIFIED_BY_ADMIN',
+          count: n
+        }
+      );
     }
     const verified = results.filter((r) => r.ok).length;
     const dilewati = results.filter((r) => !r.ok && r.skipped).length;

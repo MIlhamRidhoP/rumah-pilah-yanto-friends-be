@@ -1,7 +1,7 @@
 /**
  * Seed LOKAL untuk menguji layar Anggota (PR 1). HANYA untuk database lokal/demo. JANGAN PERNAH dijalankan ke produksi.
  *
- * Membuat setoran contoh untuk anggota demo (agus.s@gmail.com, kode AGT-MELATI-001) agar semua keadaan layar bisa dilihat:
+ * Membuat setoran contoh untuk anggota demo (agus@warga.test, kode AGT-MELATI-001) agar semua keadaan layar bisa dilihat:
  *   1. Terverifikasi (Plastik 5,5 kg, poin +2.860, ledger dengan ID mentah di deskripsi seperti data lama)
  *   2. Menunggu verifikasi (Plastik 5,5 kg)
  *   3. Dikoreksi (Kardus 4,0 kg menjadi 3,5 kg; ada metadata.correction + AuditLog)

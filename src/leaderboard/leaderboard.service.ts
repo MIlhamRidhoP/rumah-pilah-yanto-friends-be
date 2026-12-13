@@ -178,7 +178,10 @@ export class LeaderboardService {
         })
       : [];
     const pointsByMembershipId = new Map(pointsByMembership.map((r) => [r.membershipId, toNumber(r._sum.points)]));
-    const weightByMembershipId = await this.weightByMembership(memberships.map((m) => m.id), since);
+    const weightByMembershipId = await this.weightByMembership(
+      memberships.map((m) => m.id),
+      since
+    );
 
     const ranked: LeaderboardAnggotaEntry[] = memberships
       .map((m) => ({

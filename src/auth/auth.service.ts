@@ -301,12 +301,13 @@ export class AuthService {
   }
 
   /**
-   * Kode OTP statis (DEV_STATIC_OTP) hanya untuk pengembangan/uji tanpa email. Di production kode selalu acak,
-   * walau email belum dikonfigurasi (email dilewati, kode tidak bisa ditebak), supaya repo publik tidak membuka
-   * jalan ambil alih akun lewat kode yang tertulis di sumber.
+   * Kode OTP statis (DEV_STATIC_OTP) hanya bila ALLOW_STATIC_OTP=true dinyalakan eksplisit, email belum dikonfigurasi,
+   * dan NODE_ENV bukan production. Selain itu kode selalu acak, supaya repo publik tidak membuka jalan ambil alih
+   * akun lewat kode yang tertulis di sumber (deploy yang lupa menyetel NODE_ENV tetap aman).
    */
   private buatOtp(): string {
-    if (this.mail.isConfigured || this.config.get<string>('NODE_ENV') === 'production') return randomInt(100000, 1000000).toString();
+    const izinStatis = this.config.get<string>('ALLOW_STATIC_OTP') === 'true' && this.config.get<string>('NODE_ENV') !== 'production';
+    if (this.mail.isConfigured || !izinStatis) return randomInt(100000, 1000000).toString();
     return DEV_STATIC_OTP;
   }
 

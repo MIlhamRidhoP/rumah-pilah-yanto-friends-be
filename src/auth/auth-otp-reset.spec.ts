@@ -182,7 +182,7 @@ describe('A05: OTP verifikasi email', () => {
 });
 
 describe('Repo publik: OTP statis hanya di luar production', () => {
-  const buat = (nodeEnv: string) => {
+  const buat = (nodeEnv: string, allowStatic?: string) => {
     const kirim: string[] = [];
     const mailMati = {
       isConfigured: false,
@@ -195,6 +195,7 @@ describe('Repo publik: OTP statis hanya di luar production', () => {
       new JwtService({}),
       fakeConfig({
         NODE_ENV: nodeEnv,
+        ALLOW_STATIC_OTP: allowStatic,
         JWT_ACCESS_SECRET: 'rahasia-uji-akses',
         JWT_REFRESH_SECRET: 'rahasia-uji-refresh',
         JWT_ACCESS_TTL: '15m',
@@ -215,10 +216,52 @@ describe('Repo publik: OTP statis hanya di luar production', () => {
     await assert.rejects(svc.verifyOtp(user.email, '123456'));
   });
 
-  it('development_tanpa_email_tetap_memakai_kode_statis', async () => {
+  it('production_dengan_allow_static_otp_tetap_acak', async () => {
+    const { svc, kirim } = buat('production', 'true');
+    const user = await makeUser(prisma);
+    await svc.requestPasswordReset(user.email);
+    assert.notEqual(kirim[0], '123456');
+  });
+
+  it('development_tanpa_flag_tetap_acak_(NODE_ENV_lupa_disetel)', async () => {
     const { svc, kirim } = buat('development');
     const user = await makeUser(prisma);
     await svc.requestPasswordReset(user.email);
+    assert.equal(kirim.length, 1);
+    assert.notEqual(kirim[0], '123456');
+    await assert.rejects(svc.verifyOtp(user.email, '123456'));
+  });
+
+  it('development_dengan_allow_static_otp_true_memakai_kode_statis', async () => {
+    const { svc, kirim } = buat('development', 'true');
+    const user = await makeUser(prisma);
+    await svc.requestPasswordReset(user.email);
     assert.equal(kirim[0], '123456');
+  });
+
+  it('allow_static_otp_selain_true_diabaikan', async () => {
+    const { svc, kirim } = buat('development', '1');
+    const user = await makeUser(prisma);
+    await svc.requestPasswordReset(user.email);
+    assert.notEqual(kirim[0], '123456');
+  });
+});
+
+describe('Token reset sandi tidak boleh jadi access token (JwtStrategy)', () => {
+  it('resetToken_ditolak_access_token_normal_lolos', async () => {
+    const { JwtStrategy } = await import('./strategies/jwt.strategy');
+    const strategy = new JwtStrategy(fakeConfig({ JWT_ACCESS_SECRET: 'rahasia-uji-akses' }) as never, prisma);
+    const user = await makeUser(prisma);
+    await service.requestPasswordReset(user.email);
+    const { resetToken } = await service.verifyOtp(user.email, lastOtp('reset', user.email));
+    const jwt = new JwtService({});
+    const payload = jwt.verify(resetToken, { secret: 'rahasia-uji-akses' });
+    assert.equal(payload.scope, 'password_reset');
+    await assert.rejects(strategy.validate(payload), UnauthorizedException);
+
+    const fresh = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    const aksesAsli = { sub: user.id, tokenVersion: fresh.tokenVersion };
+    const hasil = await strategy.validate(aksesAsli as never);
+    assert.equal(hasil.id, user.id);
   });
 });

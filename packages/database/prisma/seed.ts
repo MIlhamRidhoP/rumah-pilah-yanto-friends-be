@@ -3,7 +3,7 @@
  *
  * Seeds only what a production install must have:
  *   - the TPS Melati komunitas (`melati-hijau`) with its location + facilities
- *   - the global admin (admin@greencommunity.id)
+ *   - the global admin (admin@rumahpilah.test)
  *   - the three core TPS Melati accounts (petugas / pengurus / anggota)
  *   - TPS Melati's own waste catalog
  *   - the platform-wide reference catalog (komunitasId = null) — required for
@@ -73,6 +73,9 @@ const catalogItems: Array<{
 ];
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Ditolak: NODE_ENV=production. Seed ini hanya untuk database lokal/uji.');
+  }
   console.log('Seeding Green Community database (essential)...');
 
   // ---------- Komunitas: TPS Melati only ----------
@@ -97,16 +100,16 @@ async function main() {
     ],
     verificationStatus: 'APPROVED',
     contactName: 'Rina Dewanti',
-    contactPhone: '0812-1234-5678',
+    contactPhone: '0800-0000-0001',
     verifiedAt: new Date()
   });
 
   // ---------- Users + memberships ----------
   await prisma.user.upsert({
-    where: { email: 'admin@greencommunity.id' },
+    where: { email: 'admin@rumahpilah.test' },
     update: {},
     create: {
-      email: 'admin@greencommunity.id',
+      email: 'admin@rumahpilah.test',
       name: 'Dimas Maulana',
       passwordHash: hashPassword(resolveSeedPassword('SEED_ADMIN_PASSWORD')),
       status: 'ACTIVE',
@@ -117,10 +120,10 @@ async function main() {
   });
 
   const petugasUser = await prisma.user.upsert({
-    where: { email: 'petugas@tpsmelati.id' },
+    where: { email: 'petugas@melati.test' },
     update: {},
     create: {
-      email: 'petugas@tpsmelati.id',
+      email: 'petugas@melati.test',
       name: 'Rina Dewanti',
       passwordHash: hashPassword(resolveSeedPassword('SEED_PETUGAS_PASSWORD')),
       emailVerifiedAt: new Date()
@@ -135,12 +138,12 @@ async function main() {
   await createMembership({ userId: petugasUser.id, komunitasId: melatiHijau.id, role: 'ANGGOTA', memberCode: 'AGT-MELATI-002' });
 
   const pengurusUser = await prisma.user.upsert({
-    where: { email: 'komunitas@tpsmelati.id' },
+    where: { email: 'komunitas@melati.test' },
     update: {},
     create: {
-      email: 'komunitas@tpsmelati.id',
+      email: 'komunitas@melati.test',
       name: 'Ibu Wulan Sari',
-      phone: '0812-1000-2000',
+      phone: '0800-0000-0002',
       passwordHash: hashPassword(resolveSeedPassword('SEED_PENGURUS_PASSWORD')),
       emailVerifiedAt: new Date()
     }
@@ -153,10 +156,10 @@ async function main() {
   await createMembership({ userId: pengurusUser.id, komunitasId: melatiHijau.id, role: 'ANGGOTA', memberCode: 'AGT-MELATI-003' });
 
   const anggotaUser = await prisma.user.upsert({
-    where: { email: 'agus.s@gmail.com' },
+    where: { email: 'agus@warga.test' },
     update: {},
     create: {
-      email: 'agus.s@gmail.com',
+      email: 'agus@warga.test',
       name: 'Pak Agus Setiawan',
       passwordHash: hashPassword(resolveSeedPassword('SEED_ANGGOTA_PASSWORD')),
       emailVerifiedAt: new Date()
@@ -301,7 +304,7 @@ async function main() {
 
   console.log('Essential seed complete.');
   console.log(
-    'Accounts: admin@greencommunity.id, petugas@tpsmelati.id, komunitas@tpsmelati.id, agus.s@gmail.com. ' +
+    'Accounts: admin@rumahpilah.test, petugas@melati.test, komunitas@melati.test, agus@warga.test. ' +
       'Passwords come from SEED_ADMIN_PASSWORD / SEED_PETUGAS_PASSWORD / SEED_PENGURUS_PASSWORD / SEED_ANGGOTA_PASSWORD ' +
       'if set, otherwise a random value was generated for this run (not logged).'
   );

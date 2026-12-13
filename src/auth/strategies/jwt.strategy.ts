@@ -13,6 +13,8 @@ interface AccessTokenPayload {
   tokenVersion?: number;
   // Keputusan tim No. 30: id sesi perangkat (UserSession.id) untuk keluar dari satu perangkat saja.
   sid?: string;
+  // Token khusus (mis. reset sandi 'password_reset') memakai rahasia yang sama tetapi membawa scope; bukan access token.
+  scope?: string;
   user: AuthUser;
 }
 
@@ -41,6 +43,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
    * KomunitasRoleGuard dan pemeriksaan `user.memberships` lain menolaknya untuk semua peran. Komunitas yang disuspend tetap APPROVED (D14).
    */
   async validate(payload: AccessTokenPayload): Promise<AuthUser> {
+    // Access token asli tidak pernah punya `scope`. Tolak token ber-scope (reset sandi) supaya tidak dipakai melewati MFA.
+    if (payload.scope !== undefined) {
+      throw new UnauthorizedException('Token tidak valid untuk akses');
+    }
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       include: {

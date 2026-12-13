@@ -256,11 +256,12 @@ export class PointsWalletService {
     description: string,
     tx: PrismaTx = this.prisma
   ): Promise<{ pointsBefore: number; pointsAfter: number }> {
+    // Kunci dulu, baru baca EARN: pembaca yang menunggu kunci melihat hasil penulis sebelumnya, bukan data basi.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${membershipId})::bigint)`;
     const earnedEntries = await tx.pointsLedgerEntry.findMany({ where: { transactionId, type: 'EARN' } });
     const pointsBefore = earnedEntries.reduce((sum, e) => sum + e.points, 0);
     if (pointsBefore === newPoints) return { pointsBefore, pointsAfter: newPoints };
 
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${membershipId})::bigint)`;
     const latest = await tx.pointsLedgerEntry.findFirst({ where: { membershipId }, orderBy: { createdAt: 'desc' } });
     let balance = latest?.balanceAfter ?? 0;
     let at = Math.max(Date.now(), (latest?.createdAt.getTime() ?? 0) + 1);

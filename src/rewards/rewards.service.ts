@@ -987,7 +987,8 @@ export class RewardsService {
     if (user.globalRole) {
       // Butir 8: admin global dengan regionScope hanya boleh bertindak atas keanggotaan di komunitas sewilayah.
       const m = await this.prisma.komunitasMembership.findUnique({ where: { id: membershipId }, select: { komunitasId: true } });
-      if (m) await assertAdminRegionForKomunitas(this.prisma, user, m.komunitasId);
+      if (!m) throw new NotFoundException('Keanggotaan tidak ditemukan');
+      await assertAdminRegionForKomunitas(this.prisma, user, m.komunitasId);
       return;
     }
     const owns = user.memberships.some((m) => m.membershipId === membershipId);

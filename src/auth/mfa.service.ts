@@ -225,6 +225,10 @@ export class MfaService {
       }
       return key;
     }
+    // Production wajib menyetel kunci sendiri: turunan dari JWT_ACCESS_SECRET membuat rahasia TOTP yatim saat rahasia JWT diputar.
+    if (this.config.get<string>('NODE_ENV') === 'production') {
+      throw new Error('MFA_SECRET_ENCRYPTION_KEY wajib disetel di production (64 hex atau base64 untuk 32 byte)');
+    }
     // Dev fallback so local setups work with no extra config. Production MUST set the key
     // explicitly — otherwise rotating JWT_ACCESS_SECRET would silently orphan every stored
     // TOTP secret.

@@ -334,6 +334,32 @@ describe('6. batalkan penyelesaian', () => {
     await assert.rejects(settlements.cancel(s.komunitas.id, r.id, s.pengurusAuth, 'lagi'), /sudah dibatalkan/);
   });
 
+  it('dua_pembatalan_paralel_satu_sukses_satu_409_poin_dikembalikan_sekali', async () => {
+    const s = await scenario({ deposits: [10000, 20000] });
+    const r = await confirm(s, 'pengurus', {}, s.depositIds, 30000);
+    const items = await prisma.cashSettlementItem.findMany({ where: { settlementId: r.id } });
+    const pointsBefore = items.reduce((a, i) => a + (i.pointsBefore ?? 0), 0);
+    const hasil = await Promise.allSettled([
+      settlements.cancel(s.komunitas.id, r.id, s.pengurusAuth, 'Batal A'),
+      settlements.cancel(s.komunitas.id, r.id, s.pengurusAuth, 'Batal B')
+    ]);
+    assert.equal(hasil.filter((h) => h.status === 'fulfilled').length, 1, 'tepat satu sukses');
+    const gagal = hasil.find((h) => h.status === 'rejected') as PromiseRejectedResult;
+    assert.ok([400, 409].includes(httpStatus(gagal.reason) ?? 0), `status ${httpStatus(gagal.reason)}`);
+    assert.match((gagal.reason as Error).message, /sudah dibatalkan/);
+    const earn = await prisma.pointsLedgerEntry.findMany({ where: { membershipId: s.anggota.id, type: 'EARN' } });
+    assert.equal(
+      earn.reduce((a, e) => a + e.points, 0),
+      pointsBefore,
+      'poin EARN kembali ke nilai sebelum penyelesaian, sekali saja'
+    );
+    const all = await prisma.pointsLedgerEntry.findMany({ where: { membershipId: s.anggota.id } });
+    const net = all.reduce((a, e) => a + e.points, 0);
+    assert.equal(net, pointsBefore, 'saldo bersih tidak dikurangi dua kali');
+    const audit = await prisma.auditLog.count({ where: { action: 'CASH_SETTLEMENT_CANCELLED', entityId: r.id } });
+    assert.equal(audit, 1);
+  });
+
   it('notifikasi_TRANSACTION_ke_setiap_anggota_terdampak_satu_per_orang_tanpa_pelaku_sendiri', async () => {
     const s = await scenario({ deposits: [10000, 10000] });
     // anggota kedua

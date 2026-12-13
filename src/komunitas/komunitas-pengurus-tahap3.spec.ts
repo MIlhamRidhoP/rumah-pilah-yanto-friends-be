@@ -355,7 +355,10 @@ describe('Pengurus tahap 3', () => {
       // Pengurus tahap 4 (11 Des No. 6): Petugas terakhir kini boleh diturunkan selama masih ada Pengurus aktif (Pengurus dihitung pencatat);
       // aturan baru diuji di komunitas-pengurus-tahap4.spec.ts. Penolakan "Petugas terakhir" tidak lagi berlaku di sini.
       const admin = authUser((await makeUser(prisma)).id, [], 'SUPER_ADMIN');
-      await assert.rejects(service.changeMemberRole(k.id, pengurus.m.id, { role: 'ANGGOTA', reason: 'Uji penurunan peran' }, admin), /Pengurus terakhir/);
+      await assert.rejects(
+        service.changeMemberRole(k.id, pengurus.m.id, { role: 'ANGGOTA', reason: 'Uji penurunan peran' }, admin),
+        /Pengurus terakhir/
+      );
       const other = await makeKomunitas(prisma, 12);
       const foreign = await member(other.id, 'ANGGOTA');
       await assert.rejects(service.changeMemberRole(k.id, foreign.m.id, { role: 'PETUGAS' }, pengurus.auth), NotFoundException);

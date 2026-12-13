@@ -678,8 +678,14 @@ export class EventsService {
     }
 
     try {
-      const participant = await this.prisma.eventParticipant.create({
-        data: { eventId, membershipId }
+      // Hitung ulang kapasitas di dalam transaksi, diserialkan per event lewat advisory lock, supaya pendaftaran serentak tidak overbooking.
+      const participant = await this.prisma.$transaction(async (tx) => {
+        if (event.capacity !== null) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'event-kapasitas:' + eventId})::bigint)`;
+          const terisi = await tx.eventParticipant.count({ where: { eventId } });
+          if (terisi >= event.capacity) throw new ConflictException('Kapasitas event sudah penuh');
+        }
+        return tx.eventParticipant.create({ data: { eventId, membershipId } });
       });
       const when = event.startsAt.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
       await this.notifyMember(

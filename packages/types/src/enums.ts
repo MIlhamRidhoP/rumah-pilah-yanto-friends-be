@@ -9,7 +9,7 @@ export enum GlobalRole {
  * admins) even when their GlobalRole rows only say REGIONAL_ADMIN. Every other global
  * admin — Admin Wilayah — can view the admin team but not change it.
  */
-export const SUPER_ADMIN_EMAIL = 'admin@greencommunity.id';
+export const SUPER_ADMIN_EMAIL = 'admin@rumahpilah.test';
 
 /**
  * True when a user is the platform Super Admin: either they hold the SUPER_ADMIN

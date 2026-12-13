@@ -119,9 +119,9 @@ describe('A13: logout mencabut sesi di BE', () => {
 
 describe('A06: email tidak peka huruf besar-kecil', () => {
   it('dto_email_dipangkas_dan_dikecilkan_sebelum_divalidasi', async () => {
-    const login = plainToInstance(LoginDto, { email: '  Agus.S@GMAIL.com ', password: 'abcdef' });
+    const login = plainToInstance(LoginDto, { email: '  Agus@WARGA.test ', password: 'abcdef' });
     assert.deepEqual(await validate(login), []);
-    assert.equal(login.email, 'agus.s@gmail.com');
+    assert.equal(login.email, 'agus@warga.test');
     const forgot = plainToInstance(ForgotPasswordDto, { email: ' A@B.CO ' });
     assert.equal(forgot.email, 'a@b.co');
     const reg = plainToInstance(RegisterDto, { name: 'x', email: 'X@Y.ID', password: 'abcdef' });

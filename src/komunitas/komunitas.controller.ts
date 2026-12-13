@@ -183,7 +183,9 @@ export class KomunitasController {
   }
 
   // Publik. Admin A2 (butir 6): JWT opsional; bila pemanggil Admin Wilayah, kecamatan wajib di wilayah tugasnya (service).
-  @UseGuards(OptionalJwtAuthGuard)
+  // Dibatasi laju seperti resubmit: endpoint publik yang membuat akun, komunitas, dan mengirim OTP.
+  @UseGuards(OptionalJwtAuthGuard, ThrottlerGuard)
+  @Throttle({ default: AUTH_THROTTLE.login })
   @Post('register')
   register(@Body() dto: RegisterKomunitasDto, @CurrentUser() user?: AuthUser | null) {
     return this.komunitasService.register(dto, user);

@@ -127,8 +127,23 @@ before(async () => {
   noScope = await makeAdmin('REGIONAL_ADMIN');
   superRole = await makeAdmin('SUPER_ADMIN');
   // Super Admin lewat email: akun SUPER_ADMIN_EMAIL yang sudah ada di database uji (hanya memegang REGIONAL_ADMIN, bahkan ber-regionScope).
-  // Tidak dibuat dan tidak diubah di sini; dipakai apa adanya sebagai pelaku.
-  superEmail = await prisma.user.findFirstOrThrow({ where: { email: SUPER_ADMIN_EMAIL }, select: { id: true } });
+  // Dibuat (upsert) bila belum ada di database uji; bila sudah ada dipakai apa adanya sebagai pelaku.
+  const superEmailRow = await prisma.user.upsert({
+    where: { email: SUPER_ADMIN_EMAIL },
+    update: {},
+    create: {
+      email: SUPER_ADMIN_EMAIL,
+      name: 'Admin Platform (uji)',
+      passwordHash: 'x',
+      // Seperti akun hasil seed: hanya REGIONAL_ADMIN (Super Admin lewat email), sehingga lolos assertStillGlobalAdmin.
+      globalRoles: { create: { role: 'REGIONAL_ADMIN', regionScope: 'Antapani' } }
+    },
+    select: { id: true, globalRoles: { select: { role: true } } }
+  });
+  if (superEmailRow.globalRoles.length === 0) {
+    await prisma.globalRoleAssignment.create({ data: { userId: superEmailRow.id, role: 'REGIONAL_ADMIN', regionScope: 'Antapani' } });
+  }
+  superEmail = { id: superEmailRow.id };
   scopedAuth = authUser(scoped.id, [], 'REGIONAL_ADMIN');
   noScopeAuth = authUser(noScope.id, [], 'REGIONAL_ADMIN');
   superRoleAuth = authUser(superRole.id, [], 'SUPER_ADMIN');

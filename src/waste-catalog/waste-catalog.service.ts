@@ -394,7 +394,10 @@ export class WasteCatalogService {
 
   private async notifyAdminCatalog(actor: AuthUser, komunitasId: string | null, what: string, why: string | null, itemId: string) {
     if (!komunitasId || !why) return;
-    await notifyPengurusAdminChange(this.prisma, actor, komunitasId, what, why, { action: 'CATALOG_CHANGED_BY_ADMIN', catalogItemId: itemId });
+    await notifyPengurusAdminChange(this.prisma, actor, komunitasId, what, why, {
+      action: 'CATALOG_CHANGED_BY_ADMIN',
+      catalogItemId: itemId
+    });
   }
 
   async update(id: string, dto: UpdateCatalogItemDto, actor: AuthUser) {

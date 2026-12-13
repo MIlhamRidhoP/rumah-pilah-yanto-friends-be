@@ -141,7 +141,10 @@ export class WasteCatalogAdminService {
     const table = parseCsv(csv);
     const result: ImportResult = { mode, valid: [], dilewati: [], galat: [] };
     const header = (table[0] ?? []).map((h) => h.trim().toLowerCase());
-    const idx = Object.fromEntries(CATALOG_IMPORT_HEADER.map((h) => [h, header.indexOf(h)])) as Record<(typeof CATALOG_IMPORT_HEADER)[number], number>;
+    const idx = Object.fromEntries(CATALOG_IMPORT_HEADER.map((h) => [h, header.indexOf(h)])) as Record<
+      (typeof CATALOG_IMPORT_HEADER)[number],
+      number
+    >;
     const missing = CATALOG_IMPORT_HEADER.filter((h) => h !== 'petunjuk' && idx[h] < 0);
     if (missing.length > 0) {
       result.galat.push({ baris: 1, alasan: `Kolom wajib tidak ada: ${missing.join(', ')}` });
@@ -151,7 +154,9 @@ export class WasteCatalogAdminService {
         throw new BadRequestException(`Maksimal ${CATALOG_IMPORT_MAX_ROWS} baris per impor`);
       }
       const existing = new Set(
-        (await this.prisma.wasteCatalogItem.findMany({ where: { komunitasId: null }, select: { sku: true } })).map((r) => r.sku.toLowerCase())
+        (await this.prisma.wasteCatalogItem.findMany({ where: { komunitasId: null }, select: { sku: true } })).map((r) =>
+          r.sku.toLowerCase()
+        )
       );
       const seen = new Set<string>();
       dataRows.forEach((cells, i) => {
@@ -165,8 +170,15 @@ export class WasteCatalogAdminService {
         if (!sku || sku.length > 40) return void result.galat.push({ baris, alasan: 'SKU wajib diisi (maksimal 40 karakter)' });
         if (!name || name.length > 120) return void result.galat.push({ baris, alasan: 'Nama wajib diisi (maksimal 120 karakter)' });
         if (!CATEGORIES.includes(category))
-          return void result.galat.push({ baris, alasan: `Kategori tidak dikenal: ${get('kategori') || '(kosong)'}. Pilihan: ${CATEGORIES.join(', ')}` });
-        if (!UOMS.includes(uom)) return void result.galat.push({ baris, alasan: `Satuan tidak dikenal: ${get('satuan') || '(kosong)'}. Pilihan: ${UOMS.join(', ')}` });
+          return void result.galat.push({
+            baris,
+            alasan: `Kategori tidak dikenal: ${get('kategori') || '(kosong)'}. Pilihan: ${CATEGORIES.join(', ')}`
+          });
+        if (!UOMS.includes(uom))
+          return void result.galat.push({
+            baris,
+            alasan: `Satuan tidak dikenal: ${get('satuan') || '(kosong)'}. Pilihan: ${UOMS.join(', ')}`
+          });
         let price: number | null = null;
         if (priceRaw !== '') {
           if (!/^\d+$/.test(priceRaw) || Number(priceRaw) > 9_999_999_999)
@@ -215,7 +227,15 @@ export class WasteCatalogAdminService {
             entityType: 'WasteCatalogItem',
             entityId: created.id,
             komunitasId: null,
-            diff: { sku: r.sku, name: r.name, category: r.category, uom: r.uom, status: created.status, price: r.price, via: 'impor-csv' } as Prisma.InputJsonValue
+            diff: {
+              sku: r.sku,
+              name: r.name,
+              category: r.category,
+              uom: r.uom,
+              status: created.status,
+              price: r.price,
+              via: 'impor-csv'
+            } as Prisma.InputJsonValue
           }
         });
       }

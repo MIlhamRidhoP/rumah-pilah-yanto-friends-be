@@ -30,6 +30,7 @@
     "backfill:komunitas-catalog": "tsx scripts/backfill-komunitas-catalog.ts",
     "test:mfa": "tsx scripts/test-mfa.ts",
     "test:akses": "tsx --test src/community-feed/community-feed-access.spec.ts src/rewards/rewards-redeem.spec.ts src/komunitas/komunitas-registration-photo.spec.ts",
+    "test:audit-keamanan": "tsx --test src/common/audit-keamanan-perbaikan.spec.ts",
     "test:auth": "tsx --test src/auth/auth-otp-reset.spec.ts src/auth/auth-throttle.spec.ts src/users/users-admin-guard.spec.ts",
     "test:knowledge": "tsx --test src/knowledge-hub/knowledge-blocks.spec.ts src/knowledge-hub/knowledge-hub.spec.ts src/knowledge-hub/knowledge-public-throttle.spec.ts src/media/media.spec.ts",
     "test:market": "tsx --test src/market/market-phone.spec.ts src/market/market-products.spec.ts src/market/market-orders.spec.ts src/market/market-contact.spec.ts src/market/market-throttle.spec.ts src/media/media.spec.ts",

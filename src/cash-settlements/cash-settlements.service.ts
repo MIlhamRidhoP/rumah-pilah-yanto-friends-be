@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import type { AuthUser, CashSettlementEntry, SettlementCandidate, SettlementSuggestion } from '@green-community/types';
 import { Prisma } from '@green-community/database';
 import { adminReason, isAdminActor, notifyPengurusAdminChange } from '../common/admin-ubah-data';
@@ -326,6 +326,13 @@ export class CashSettlementsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      // Klaim pembatalan lebih dulu dengan update bersyarat status: dua pembatalan paralel saling menunggu di baris ini,
+      // yang kedua mendapat count 0 (setelah yang pertama commit) dan berhenti sebelum menyentuh poin/penanda bayar.
+      const claim = await tx.cashSettlement.updateMany({
+        where: { id, komunitasId, status: { not: 'CANCELLED' } },
+        data: { status: 'CANCELLED', cancelledAt: new Date(), cancelledById: user.id, cancelReason: reason }
+      });
+      if (claim.count !== 1) throw new ConflictException('Penyelesaian ini sudah dibatalkan');
       for (const item of settlement.items) {
         const restoring = item.pointsBefore !== null;
         await tx.wasteTransaction.update({
@@ -342,10 +349,6 @@ export class CashSettlementsService {
           );
         }
       }
-      await tx.cashSettlement.update({
-        where: { id },
-        data: { status: 'CANCELLED', cancelledAt: new Date(), cancelledById: user.id, cancelReason: reason }
-      });
       await tx.auditLog.create({
         data: {
           actorId: user.id,

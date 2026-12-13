@@ -102,7 +102,8 @@ describe('kuota akun staf', () => {
     // Aktifkan kembali keanggotaan staf nonaktif: ditolak saat penuh.
     const idle = await makeMembership(prisma, (await makeUser(prisma)).id, k.id, 'PETUGAS');
     await prisma.komunitasMembership.update({ where: { id: idle.id }, data: { status: 'INACTIVE' } });
-    const aktifkan = () => service.updateMemberStatus(k.id, idle.id, { status: 'ACTIVE', reason: 'Uji aktifkan kuota' } as never, adminUser);
+    const aktifkan = () =>
+      service.updateMemberStatus(k.id, idle.id, { status: 'ACTIVE', reason: 'Uji aktifkan kuota' } as never, adminUser);
     await kuotaPenuh(aktifkan, /Kuota Petugas/);
     // Menonaktifkan tetap boleh; setelah ada slot, mengaktifkan kembali berhasil.
     await service.updateMemberStatus(k.id, p1.id, { status: 'INACTIVE', reason: 'Uji kuota' } as never, adminUser);

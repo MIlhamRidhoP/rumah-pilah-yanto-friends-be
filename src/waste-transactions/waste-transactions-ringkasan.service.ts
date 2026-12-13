@@ -337,7 +337,9 @@ export class WasteTransactionsRingkasanService {
     const subtitle = [
       `Dibuat ${now.toLocaleString('id-ID', { ...WIB, dateStyle: 'medium', timeStyle: 'short' })} WIB`,
       ...(query.status ? [`Status: ${statusLabel[query.status] ?? query.status}`] : []),
-      ...(query.dateFrom || query.dateTo ? [`Periode ${query.dateFrom?.slice(0, 10) ?? '...'} sampai ${query.dateTo?.slice(0, 10) ?? '...'}`] : [])
+      ...(query.dateFrom || query.dateTo
+        ? [`Periode ${query.dateFrom?.slice(0, 10) ?? '...'} sampai ${query.dateTo?.slice(0, 10) ?? '...'}`]
+        : [])
     ];
     const buffer = await renderExport(format, { title: 'Setoran', subtitle, columns, rows: tableRows });
     await this.prisma.auditLog.create({

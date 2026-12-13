@@ -47,7 +47,9 @@ export class PointRulesService {
           pointsPerKg: dto.pointsPerKg,
           keaktifanPoints: dto.keaktifanPoints,
           eventPoints: dto.eventPoints,
-          ...(before ? { sebelum: { pointsPerKg: before.pointsPerKg, keaktifanPoints: before.keaktifanPoints, eventPoints: before.eventPoints } } : {}),
+          ...(before
+            ? { sebelum: { pointsPerKg: before.pointsPerKg, keaktifanPoints: before.keaktifanPoints, eventPoints: before.eventPoints } }
+            : {}),
           ...(reason ? { reason } : {})
         }
       }

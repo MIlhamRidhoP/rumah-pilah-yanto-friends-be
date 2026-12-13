@@ -230,10 +230,10 @@ Dashboard, laporan (tren, per wilayah, per jenis sampah; `reports/summary` memua
 
 | Peran | Email | Password |
 |---|---|---|
-| REGIONAL_ADMIN | `admin@greencommunity.id` | `adminadmin` |
-| PETUGAS | `petugas@tpsmelati.id` | `petugas` |
-| PENGURUS | `komunitas@tpsmelati.id` | `komunitas` |
-| ANGGOTA | `agus.s@gmail.com` | `anggota` |
+| REGIONAL_ADMIN | `admin@rumahpilah.test` | nilai `SEED_ADMIN_PASSWORD` |
+| PETUGAS | `petugas@melati.test` | nilai `SEED_PETUGAS_PASSWORD` |
+| PENGURUS | `komunitas@melati.test` | nilai `SEED_PENGURUS_PASSWORD` |
+| ANGGOTA | `agus@warga.test` | nilai `SEED_ANGGOTA_PASSWORD` |
 
 > Hanya untuk development. Jangan dipakai di production.
 

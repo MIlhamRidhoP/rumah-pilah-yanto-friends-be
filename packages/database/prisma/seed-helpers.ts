@@ -11,8 +11,20 @@ export function resolveSeedPassword(envVar: string): string {
   return process.env[envVar] ?? randomBytes(12).toString('base64url');
 }
 
-/** Shared, clearly-labeled demo password for the additional komunitas accounts (local dev/testing only). */
-export const DEMO_KOMUNITAS_PASSWORD = 'Demo#2026';
+/**
+ * Shared demo password for the additional komunitas accounts (local dev/testing only).
+ * Read from SEED_DEMO_PASSWORD. When unset, falls back to the public default 'Demo#2026' only if NODE_ENV is not
+ * 'production'; in production an unset value is refused (the seeds also refuse to run in production at all).
+ * Never logged. Existing users are not updated on re-seed (upsert with empty update), so set it BEFORE the first run.
+ */
+export function resolveDemoPassword(): string {
+  const fromEnv = process.env.SEED_DEMO_PASSWORD;
+  if (fromEnv) return fromEnv;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Ditolak: SEED_DEMO_PASSWORD wajib diisi bila NODE_ENV=production (sandi bawaan hanya untuk lokal).');
+  }
+  return 'Demo#2026';
+}
 
 export async function createMemberUser(params: { email: string; name: string; phone?: string; password: string }) {
   return prisma.user.upsert({

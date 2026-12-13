@@ -5,12 +5,17 @@
  * Assumes the essential seed (`seed.ts`) has already run — it builds on the
  * `melati-hijau` komunitas and its core accounts. Adds:
  *   - 4 extra komunitas (Sumber Hidup, Cibaduyut Berdaya, Buah Batu Lestari, Sukajadi Bersih)
- *     with pengurus / petugas / anggota accounts (password: Demo#2026)
- *   - a 2nd pengurus for melati-hijau (siti.aminah@tpsmelati.id)
+ *     with pengurus / petugas / anggota accounts (password: SEED_DEMO_PASSWORD, default Demo#2026 outside production)
+ *   - a 2nd pengurus for melati-hijau (siti.aminah@melati.test)
  *   - community links from melati-hijau to two of them
  *   - achievement setoran history for the 4 extra komunitas
  *   - one sample Plastik transaction + points-ledger entry in melati-hijau
  *   - one sample event registration
+ *   - melati-hijau rewardDisplay=BOTH (so rupiah savings AND points both work), then for the demo anggota (agus@warga.test):
+ *     savings ledger (SALDO_AWAL, SETORAN), withdrawal requests (PENDING / APPROVED + PENARIKAN entry / REJECTED),
+ *     two reward redemptions (PENDING = waiting pickup, FULFILLED) with matching points-ledger REDEEM rows,
+ *     community feed posts (+ likes), market products and one PENDING market order
+ *   Ledger rows mimic SavingsService / RewardsService / PointsWalletService (balanceAfter chained, never negative).
  *
  * All upserts / existence-guarded, so it is safe to re-run.
  */
@@ -22,11 +27,294 @@ import {
   upsertKomunitas,
   seedAchievementTransactions,
   linkNarahubung,
-  DEMO_KOMUNITAS_PASSWORD
+  resolveDemoPassword
 } from './seed-helpers';
 
+const SAVINGS_LOCK_PREFIX = 'savings:'; // sama dengan src/savings/savings-chain.ts
+const SAMPLE_TX_NOTE = 'Setoran contoh dari data seed';
+
+/** Satu langkah buku tabungan di bawah advisory lock yang sama dengan SavingsService; saldo tidak boleh minus. */
+async function appendSavings(input: {
+  membershipId: string;
+  type: 'SALDO_AWAL' | 'SETORAN' | 'PENARIKAN';
+  amount: number;
+  note: string;
+  performedByUserId?: string;
+  sourceTransactionId?: string;
+  idempotencyKey?: string;
+}) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${SAVINGS_LOCK_PREFIX + input.membershipId})::bigint)`;
+    const latest = await tx.savingsLedgerEntry.findFirst({ where: { membershipId: input.membershipId }, orderBy: { seq: 'desc' } });
+    const balanceAfter = Math.round((Number(latest?.balanceAfter ?? 0) + input.amount) * 100) / 100;
+    if (balanceAfter < 0) throw new Error('Seed demo: saldo tabungan tidak boleh minus');
+    return tx.savingsLedgerEntry.create({
+      data: {
+        membershipId: input.membershipId,
+        type: input.type,
+        amount: input.amount,
+        balanceAfter,
+        note: input.note,
+        performedByUserId: input.performedByUserId ?? null,
+        sourceTransactionId: input.sourceTransactionId ?? null,
+        idempotencyKey: input.idempotencyKey ?? null
+      }
+    });
+  });
+}
+
+/** Data demo lanjutan di melati-hijau: tabungan, pencairan, penukaran hadiah, feed, pasar. Idempoten (cek ada dulu). */
+async function seedMelatiRichDemo(komunitasId: string) {
+  const [agus, petugasM, pengurusM] = await Promise.all([
+    prisma.komunitasMembership.findUnique({ where: { memberCode: 'AGT-MELATI-001' } }),
+    prisma.komunitasMembership.findUnique({ where: { memberCode: 'PTG-MELATI-001' } }),
+    prisma.komunitasMembership.findUnique({ where: { memberCode: 'PGR-MELATI-001' } })
+  ]);
+  if (!agus || !petugasM || !pengurusM) {
+    console.log('Lewati data demo lanjutan: akun inti melati-hijau belum lengkap (jalankan db:seed dulu).');
+    return;
+  }
+
+  // ---------- Tabungan rupiah + pencairan (hanya komunitas bermode rupiah) ----------
+  const saldoAwalKey = 'seed-demo:saldo-awal';
+  const sudahAda = await prisma.savingsLedgerEntry.findFirst({ where: { membershipId: agus.id, idempotencyKey: saldoAwalKey } });
+  if (!sudahAda) {
+    // Komunitas lain tetap pada mode POIN bawaan; melati-hijau dibuat BOTH supaya tabungan dan poin sama-sama bisa dicoba.
+    await prisma.komunitas.update({ where: { id: komunitasId }, data: { rewardDisplay: 'BOTH' } });
+    await prisma.komunitasMembership.update({ where: { id: agus.id }, data: { withdrawExempt: true } });
+    await appendSavings({
+      membershipId: agus.id,
+      type: 'SALDO_AWAL',
+      amount: 150000,
+      note: 'Saldo awal contoh (data seed)',
+      performedByUserId: petugasM.userId,
+      idempotencyKey: saldoAwalKey
+    });
+  }
+
+  const sampleTx = await prisma.wasteTransaction.findFirst({ where: { komunitasId, anggotaMembershipId: agus.id, notes: SAMPLE_TX_NOTE } });
+  if (sampleTx) {
+    if (sampleTx.status !== 'VERIFIED') {
+      await prisma.wasteTransaction.update({ where: { id: sampleTx.id }, data: { status: 'VERIFIED' } });
+    }
+    const setoran = await prisma.savingsLedgerEntry.findFirst({ where: { membershipId: agus.id, sourceTransactionId: sampleTx.id } });
+    if (!setoran) {
+      await appendSavings({
+        membershipId: agus.id,
+        type: 'SETORAN',
+        amount: Number(sampleTx.totalValue),
+        note: 'Setoran terverifikasi (data seed)',
+        performedByUserId: petugasM.userId,
+        sourceTransactionId: sampleTx.id
+      });
+    }
+  }
+
+  const wdNote = {
+    approved: 'Contoh: pencairan disetujui',
+    pending: 'Contoh: pengajuan menunggu',
+    rejected: 'Contoh: pengajuan ditolak'
+  };
+  const wdExists = (note: string) => prisma.savingsWithdrawalRequest.findFirst({ where: { membershipId: agus.id, note } });
+
+  if (!(await wdExists(wdNote.approved))) {
+    const processedAt = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
+    const req = await prisma.savingsWithdrawalRequest.create({
+      data: {
+        membershipId: agus.id,
+        komunitasId,
+        amount: 50000,
+        status: 'PENDING',
+        note: wdNote.approved,
+        requestedById: agus.userId,
+        createdAt: new Date(processedAt.getTime() - 24 * 60 * 60 * 1000)
+      }
+    });
+    const entry = await appendSavings({
+      membershipId: agus.id,
+      type: 'PENARIKAN',
+      amount: -50000,
+      note: wdNote.approved,
+      performedByUserId: petugasM.userId,
+      idempotencyKey: `wdreq:${req.id}`
+    });
+    await prisma.savingsWithdrawalRequest.update({
+      where: { id: req.id },
+      data: { status: 'APPROVED', processedById: petugasM.userId, processedAt, savingsEntryId: entry.id }
+    });
+  }
+  if (!(await wdExists(wdNote.rejected))) {
+    await prisma.savingsWithdrawalRequest.create({
+      data: {
+        membershipId: agus.id,
+        komunitasId,
+        amount: 30000,
+        status: 'REJECTED',
+        note: wdNote.rejected,
+        requestedById: agus.userId,
+        processedById: pengurusM.userId,
+        processedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+        rejectionReason: 'Contoh alasan: mohon ajukan setelah jadwal pencairan bulanan.'
+      }
+    });
+  }
+  if (!(await wdExists(wdNote.pending))) {
+    // 40.000 <= saldo tersedia (saldo dikurangi pengajuan menunggu lain), seperti pemeriksaan createWithdrawalRequest.
+    await prisma.savingsWithdrawalRequest.create({
+      data: { membershipId: agus.id, komunitasId, amount: 40000, status: 'PENDING', note: wdNote.pending, requestedById: agus.userId }
+    });
+  }
+
+  // ---------- Penukaran hadiah (poin) ----------
+  const redemptions = [
+    { rewardName: 'Pulsa Rp 10.000', code: 'TKR-DMD2K7', status: 'PENDING' as const },
+    { rewardName: 'Tiket Workshop Kompos', code: 'TKR-DMD3K8', status: 'FULFILLED' as const }
+  ];
+  for (const r of redemptions) {
+    if (await prisma.rewardRedemption.findUnique({ where: { code: r.code } })) continue;
+    const reward = await prisma.rewardCatalogItem.findFirst({ where: { name: r.rewardName, komunitasId: null } });
+    if (!reward) continue;
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${agus.id})::bigint)`;
+      const latest = await tx.pointsLedgerEntry.findFirst({ where: { membershipId: agus.id }, orderBy: { createdAt: 'desc' } });
+      const balance = latest?.balanceAfter ?? 0;
+      if (balance < reward.costPoints) return; // seperti deductPoints: poin tidak cukup, lewati (jangan minus)
+      const now = new Date();
+      const redemption = await tx.rewardRedemption.create({
+        data: {
+          membershipId: agus.id,
+          rewardId: reward.id,
+          pointsSpent: reward.costPoints,
+          status: r.status,
+          code: r.code,
+          ...(r.status === 'FULFILLED' ? { fulfilledAt: now, fulfilledById: pengurusM.userId } : {})
+        }
+      });
+      await tx.pointsLedgerEntry.create({
+        data: {
+          membershipId: agus.id,
+          redemptionId: redemption.id,
+          type: 'REDEEM',
+          points: reward.costPoints,
+          balanceAfter: balance - reward.costPoints,
+          description: `Tukar poin: ${reward.name}`,
+          // Pastikan urut createdAt setelah entri sebelumnya (saldo terbaru dibaca dari createdAt terbaru).
+          createdAt: new Date(Math.max(now.getTime(), (latest?.createdAt.getTime() ?? 0) + 1000))
+        }
+      });
+    });
+  }
+
+  // ---------- Feed komunitas ----------
+  const posts = [
+    {
+      author: pengurusM.userId,
+      postType: 'PENGUMUMAN' as const,
+      pinned: true,
+      content: 'Jadwal setor sampah: setiap Sabtu pukul 08.00-11.00 di pos Jl. Melati. Mohon pilah dan bersihkan dulu ya.',
+      likers: [agus.userId, petugasM.userId]
+    },
+    {
+      author: petugasM.userId,
+      postType: 'KABAR_WARGA' as const,
+      pinned: false,
+      content: 'Terima kasih warga RT 02. Pekan ini terkumpul 38 kg plastik bersih. Tetap semangat!',
+      likers: [agus.userId]
+    },
+    {
+      author: agus.userId,
+      postType: 'KABAR_WARGA' as const,
+      pinned: false,
+      content: 'Tanya dong, botol kecap kaca boleh disetor dengan tutupnya atau dilepas dulu?',
+      likers: []
+    }
+  ];
+  for (const [i, p] of posts.entries()) {
+    let post = await prisma.communityPost.findFirst({ where: { komunitasId, content: p.content } });
+    if (!post) {
+      post = await prisma.communityPost.create({
+        data: {
+          komunitasId,
+          authorId: p.author,
+          content: p.content,
+          postType: p.postType,
+          likeCount: p.likers.length,
+          status: 'APPROVED',
+          createdAt: new Date(Date.now() - (posts.length - i) * 6 * 60 * 60 * 1000),
+          ...(p.pinned ? { pinnedAt: new Date(), pinnedById: pengurusM.userId } : {})
+        }
+      });
+      for (const userId of p.likers) await prisma.postLike.create({ data: { postId: post.id, userId } });
+    }
+  }
+  const askPost = await prisma.communityPost.findFirst({ where: { komunitasId, content: posts[2].content } });
+  if (askPost && !(await prisma.postComment.findFirst({ where: { postId: askPost.id } }))) {
+    await prisma.postComment.create({
+      data: { postId: askPost.id, authorId: petugasM.userId, content: 'Dilepas dulu tutupnya, botol kaca bening masuk jalur Kaca.' }
+    });
+  }
+
+  // ---------- Pasar: produk + satu pesanan ----------
+  const products = [
+    { name: 'Kompos matang', unit: 'kg', price: 8000, stock: 25, category: 'OLAHAN' as const, fromProcessing: true, status: 'ACTIVE' as const, description: 'Kompos dari sisa dapur warga, sudah diayak.' },
+    { name: 'Tas belanja dari kain perca', unit: 'buah', price: 25000, stock: 10, category: 'OLAHAN' as const, fromProcessing: true, status: 'ACTIVE' as const, description: 'Dijahit anggota dari kain perca.' },
+    { name: 'Botol kaca bening bersih', unit: 'buah', price: 1500, stock: 40, category: 'PILAHAN' as const, fromProcessing: false, status: 'ACTIVE' as const, description: 'Siap pakai ulang, sudah dicuci.' },
+    { name: 'Pot dari ecobrick', unit: 'buah', price: 35000, stock: 0, category: 'OLAHAN' as const, fromProcessing: true, status: 'DRAFT' as const, description: 'Masih dalam persiapan.' }
+  ];
+  const productByName = new Map<string, { id: string; name: string; unit: string; price: number }>();
+  for (const p of products) {
+    let row = await prisma.marketProduct.findFirst({ where: { komunitasId, name: p.name } });
+    if (!row) row = await prisma.marketProduct.create({ data: { komunitasId, ownerType: 'KOMUNITAS', ...p } });
+    productByName.set(p.name, { id: row.id, name: row.name, unit: row.unit, price: Number(row.price) });
+  }
+
+  const orderKey = 'seed-demo-order-1';
+  const orderExists = await prisma.marketOrder.findFirst({ where: { buyerMembershipId: agus.id, idempotencyKey: orderKey } });
+  if (!orderExists) {
+    const agusUser = await prisma.user.findUniqueOrThrow({ where: { id: agus.userId }, select: { name: true } });
+    const items = [
+      { product: productByName.get('Kompos matang')!, qty: 2 },
+      { product: productByName.get('Tas belanja dari kain perca')!, qty: 1 }
+    ];
+    const lines = items.map(({ product, qty }) => ({
+      productId: product.id,
+      productName: product.name,
+      unit: product.unit,
+      unitPrice: product.price,
+      qty,
+      subtotal: product.price * qty
+    }));
+    const total = lines.reduce((sum, l) => sum + l.subtotal, 0);
+    const wib = new Date(Date.now() + 7 * 60 * 60 * 1000); // periode YYMM menurut WIB, seperti wibPeriod di MarketOrdersService
+    const period = `${String(wib.getUTCFullYear()).slice(2)}${String(wib.getUTCMonth() + 1).padStart(2, '0')}`;
+    await prisma.$transaction(async (tx) => {
+      const [{ lastSeq }] = await tx.$queryRaw<{ lastSeq: number }[]>`
+        INSERT INTO market_order_counters ("komunitasId", "period", "lastSeq") VALUES (${komunitasId}, ${period}, 1)
+        ON CONFLICT ("komunitasId", "period") DO UPDATE SET "lastSeq" = market_order_counters."lastSeq" + 1
+        RETURNING "lastSeq"`;
+      await tx.marketOrder.create({
+        data: {
+          komunitasId,
+          orderNumber: `PSN-${period}-${String(lastSeq).padStart(4, '0')}`,
+          buyerMembershipId: agus.id,
+          buyerName: agusUser.name,
+          note: 'Pesanan contoh dari data seed',
+          idempotencyKey: orderKey,
+          totalAmount: total,
+          status: 'PENDING',
+          lines: { create: lines }
+        }
+      });
+    });
+  }
+}
+
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Ditolak: NODE_ENV=production. Seed ini hanya untuk database lokal/uji.');
+  }
   console.log('Seeding demo/QA data...');
+  const demoPassword = resolveDemoPassword();
 
   const melatiHijau = await prisma.komunitas.findUnique({ where: { slug: 'melati-hijau' } });
   if (!melatiHijau) {
@@ -45,7 +333,7 @@ async function main() {
     facilities: [WasteFacility.PLASTIK, WasteFacility.ORGANIK, WasteFacility.KERTAS],
     verificationStatus: 'PENDING',
     contactName: 'Ibu Sumarni Wijaya',
-    contactPhone: '0812-1234-5678'
+    contactPhone: '0800-0000-0010'
   });
 
   const cibaduyut = await upsertKomunitas({
@@ -59,7 +347,7 @@ async function main() {
     facilities: [WasteFacility.PLASTIK, WasteFacility.KERTAS, WasteFacility.BESI, WasteFacility.KACA],
     verificationStatus: 'APPROVED',
     contactName: 'Bapak Herman Suryadi',
-    contactPhone: '0813-2233-4455',
+    contactPhone: '0800-0000-0011',
     description: 'Bank sampah warga sentra sepatu Cibaduyut, fokus daur ulang plastik dan logam.',
     verifiedAt: new Date()
   });
@@ -75,7 +363,7 @@ async function main() {
     facilities: [WasteFacility.ORGANIK, WasteFacility.PLASTIK],
     verificationStatus: 'APPROVED',
     contactName: 'Ibu Ratna Kurnia',
-    contactPhone: '0814-5566-7788',
+    contactPhone: '0800-0000-0012',
     description: 'Komunitas pengelola sampah organik dan kompos skala RW di kawasan Buah Batu.',
     verifiedAt: new Date()
   });
@@ -91,7 +379,7 @@ async function main() {
     facilities: [WasteFacility.PLASTIK, WasteFacility.KERTAS, WasteFacility.ORGANIK],
     verificationStatus: 'APPROVED',
     contactName: 'Bapak Yusuf Ramdani',
-    contactPhone: '0815-6677-8899',
+    contactPhone: '0800-0000-0013',
     description: 'Bank sampah RW yang aktif mengedukasi warga soal pemilahan sampah rumah tangga.',
     verifiedAt: new Date()
   });
@@ -122,23 +410,23 @@ async function main() {
 
   // ---------- A 2nd pengurus for melati-hijau ----------
   const pengurusUser2 = await createMemberUser({
-    email: 'siti.aminah@tpsmelati.id',
+    email: 'siti.aminah@melati.test',
     name: 'Bu Siti Aminah',
-    password: DEMO_KOMUNITAS_PASSWORD
+    password: demoPassword
   });
   await createMembership({ userId: pengurusUser2.id, komunitasId: melatiHijau.id, role: 'PENGURUS', memberCode: 'PGR-MELATI-HIJAU-002' });
   await createMembership({ userId: pengurusUser2.id, komunitasId: melatiHijau.id, role: 'ANGGOTA', memberCode: 'AGT-MELATI-HIJAU-004' });
 
-  // ---------- Accounts for the extra komunitas (demo password: Demo#2026) ----------
+  // ---------- Accounts for the extra komunitas (demo password: SEED_DEMO_PASSWORD) ----------
   const sumberHidupPengurus = await createMemberUser({
-    email: 'komunitas@sumberhidup.id',
+    email: 'komunitas@sumberhidup.test',
     name: 'Ibu Sumarni Wijaya',
-    phone: '0812-1234-5679',
-    password: DEMO_KOMUNITAS_PASSWORD
+    phone: '0800-0000-0010',
+    password: demoPassword
   });
   await createMembership({ userId: sumberHidupPengurus.id, komunitasId: sumberHidup.id, role: 'PENGURUS', memberCode: 'PGR-SUMBERHIDUP-001' });
   await createMembership({ userId: sumberHidupPengurus.id, komunitasId: sumberHidup.id, role: 'ANGGOTA', memberCode: 'AGT-SUMBERHIDUP-002' });
-  const sumberHidupPetugas = await createMemberUser({ email: 'petugas@sumberhidup.id', name: 'Joko Prasetyo', password: DEMO_KOMUNITAS_PASSWORD });
+  const sumberHidupPetugas = await createMemberUser({ email: 'petugas@sumberhidup.test', name: 'Joko Prasetyo', password: demoPassword });
   const sumberHidupPetugasM = await createMembership({
     userId: sumberHidupPetugas.id,
     komunitasId: sumberHidup.id,
@@ -146,7 +434,7 @@ async function main() {
     memberCode: 'PTG-SUMBERHIDUP-001'
   });
   await createMembership({ userId: sumberHidupPetugas.id, komunitasId: sumberHidup.id, role: 'ANGGOTA', memberCode: 'AGT-SUMBERHIDUP-003' });
-  const sumberHidupAnggota = await createMemberUser({ email: 'anggota@sumberhidup.id', name: 'Yayat Hidayat', password: DEMO_KOMUNITAS_PASSWORD });
+  const sumberHidupAnggota = await createMemberUser({ email: 'anggota@sumberhidup.test', name: 'Yayat Hidayat', password: demoPassword });
   const sumberHidupAnggotaM = await createMembership({
     userId: sumberHidupAnggota.id,
     komunitasId: sumberHidup.id,
@@ -156,14 +444,14 @@ async function main() {
   });
 
   const cibaduyutPengurus = await createMemberUser({
-    email: 'komunitas@cibaduyut.id',
+    email: 'komunitas@cibaduyut.test',
     name: 'Bapak Herman Suryadi',
-    phone: '0813-2233-4455',
-    password: DEMO_KOMUNITAS_PASSWORD
+    phone: '0800-0000-0011',
+    password: demoPassword
   });
   await createMembership({ userId: cibaduyutPengurus.id, komunitasId: cibaduyut.id, role: 'PENGURUS', memberCode: 'PGR-CIBADUYUT-001' });
   await createMembership({ userId: cibaduyutPengurus.id, komunitasId: cibaduyut.id, role: 'ANGGOTA', memberCode: 'AGT-CIBADUYUT-002' });
-  const cibaduyutPetugas = await createMemberUser({ email: 'petugas@cibaduyut.id', name: 'Dedi Kurniawan', password: DEMO_KOMUNITAS_PASSWORD });
+  const cibaduyutPetugas = await createMemberUser({ email: 'petugas@cibaduyut.test', name: 'Dedi Kurniawan', password: demoPassword });
   const cibaduyutPetugasM = await createMembership({
     userId: cibaduyutPetugas.id,
     komunitasId: cibaduyut.id,
@@ -171,7 +459,7 @@ async function main() {
     memberCode: 'PTG-CIBADUYUT-001'
   });
   await createMembership({ userId: cibaduyutPetugas.id, komunitasId: cibaduyut.id, role: 'ANGGOTA', memberCode: 'AGT-CIBADUYUT-003' });
-  const cibaduyutAnggota = await createMemberUser({ email: 'anggota@cibaduyut.id', name: 'Siti Fatimah', password: DEMO_KOMUNITAS_PASSWORD });
+  const cibaduyutAnggota = await createMemberUser({ email: 'anggota@cibaduyut.test', name: 'Siti Fatimah', password: demoPassword });
   const cibaduyutAnggotaM = await createMembership({
     userId: cibaduyutAnggota.id,
     komunitasId: cibaduyut.id,
@@ -181,14 +469,14 @@ async function main() {
   });
 
   const buahBatuPengurus = await createMemberUser({
-    email: 'komunitas@buahbatu.id',
+    email: 'komunitas@buahbatu.test',
     name: 'Ibu Ratna Kurnia',
-    phone: '0814-5566-7788',
-    password: DEMO_KOMUNITAS_PASSWORD
+    phone: '0800-0000-0012',
+    password: demoPassword
   });
   await createMembership({ userId: buahBatuPengurus.id, komunitasId: buahBatu.id, role: 'PENGURUS', memberCode: 'PGR-BUAHBATU-001' });
   await createMembership({ userId: buahBatuPengurus.id, komunitasId: buahBatu.id, role: 'ANGGOTA', memberCode: 'AGT-BUAHBATU-002' });
-  const buahBatuPetugas = await createMemberUser({ email: 'petugas@buahbatu.id', name: 'Asep Saepudin', password: DEMO_KOMUNITAS_PASSWORD });
+  const buahBatuPetugas = await createMemberUser({ email: 'petugas@buahbatu.test', name: 'Asep Saepudin', password: demoPassword });
   const buahBatuPetugasM = await createMembership({
     userId: buahBatuPetugas.id,
     komunitasId: buahBatu.id,
@@ -196,7 +484,7 @@ async function main() {
     memberCode: 'PTG-BUAHBATU-001'
   });
   await createMembership({ userId: buahBatuPetugas.id, komunitasId: buahBatu.id, role: 'ANGGOTA', memberCode: 'AGT-BUAHBATU-003' });
-  const buahBatuAnggota = await createMemberUser({ email: 'anggota@buahbatu.id', name: 'Nining Kusnadi', password: DEMO_KOMUNITAS_PASSWORD });
+  const buahBatuAnggota = await createMemberUser({ email: 'anggota@buahbatu.test', name: 'Nining Kusnadi', password: demoPassword });
   const buahBatuAnggotaM = await createMembership({
     userId: buahBatuAnggota.id,
     komunitasId: buahBatu.id,
@@ -206,14 +494,14 @@ async function main() {
   });
 
   const sukajadiPengurus = await createMemberUser({
-    email: 'komunitas@sukajadi.id',
+    email: 'komunitas@sukajadi.test',
     name: 'Bapak Yusuf Ramdani',
-    phone: '0815-6677-8899',
-    password: DEMO_KOMUNITAS_PASSWORD
+    phone: '0800-0000-0013',
+    password: demoPassword
   });
   await createMembership({ userId: sukajadiPengurus.id, komunitasId: sukajadi.id, role: 'PENGURUS', memberCode: 'PGR-SUKAJADI-001' });
   await createMembership({ userId: sukajadiPengurus.id, komunitasId: sukajadi.id, role: 'ANGGOTA', memberCode: 'AGT-SUKAJADI-002' });
-  const sukajadiPetugas = await createMemberUser({ email: 'petugas@sukajadi.id', name: 'Wawan Setiadi', password: DEMO_KOMUNITAS_PASSWORD });
+  const sukajadiPetugas = await createMemberUser({ email: 'petugas@sukajadi.test', name: 'Wawan Setiadi', password: demoPassword });
   const sukajadiPetugasM = await createMembership({
     userId: sukajadiPetugas.id,
     komunitasId: sukajadi.id,
@@ -221,7 +509,7 @@ async function main() {
     memberCode: 'PTG-SUKAJADI-001'
   });
   await createMembership({ userId: sukajadiPetugas.id, komunitasId: sukajadi.id, role: 'ANGGOTA', memberCode: 'AGT-SUKAJADI-003' });
-  const sukajadiAnggota = await createMemberUser({ email: 'anggota@sukajadi.id', name: 'Euis Nurhayati', password: DEMO_KOMUNITAS_PASSWORD });
+  const sukajadiAnggota = await createMemberUser({ email: 'anggota@sukajadi.test', name: 'Euis Nurhayati', password: demoPassword });
   const sukajadiAnggotaM = await createMembership({
     userId: sukajadiAnggota.id,
     komunitasId: sukajadi.id,
@@ -282,9 +570,10 @@ async function main() {
           petugasMembershipId: petugasMembership.id,
           anggotaMembershipId: anggotaMembership.id,
           wasteType: 'PLASTIK',
+          status: 'VERIFIED',
           totalWeightKg: 5.5,
           totalValue: 5.5 * 5200,
-          notes: 'Setoran contoh dari data seed',
+          notes: SAMPLE_TX_NOTE,
           lines: {
             create: [
               { catalogItemId: petItem.id, material: petItem.name, wasteType: 'PLASTIK', qty: 5.5, uom: 'KG', unitPrice: 5200, subtotal: 5.5 * 5200 }
@@ -314,13 +603,15 @@ async function main() {
     });
   }
 
+  await seedMelatiRichDemo(melatiHijau.id);
+
   console.log('Demo seed complete.');
   console.log(
-    'Demo accounts (password: Demo#2026): siti.aminah@tpsmelati.id; ' +
-      'komunitas@sumberhidup.id / petugas@sumberhidup.id / anggota@sumberhidup.id (Sumber Hidup — PENDING); ' +
-      'komunitas@cibaduyut.id / petugas@cibaduyut.id / anggota@cibaduyut.id (Cibaduyut Berdaya); ' +
-      'komunitas@buahbatu.id / petugas@buahbatu.id / anggota@buahbatu.id (Buah Batu Lestari); ' +
-      'komunitas@sukajadi.id / petugas@sukajadi.id / anggota@sukajadi.id (Sukajadi Bersih).'
+    'Demo accounts (password from SEED_DEMO_PASSWORD, default Demo#2026 outside production): siti.aminah@melati.test; ' +
+      'komunitas@sumberhidup.test / petugas@sumberhidup.test / anggota@sumberhidup.test (Sumber Hidup — PENDING); ' +
+      'komunitas@cibaduyut.test / petugas@cibaduyut.test / anggota@cibaduyut.test (Cibaduyut Berdaya); ' +
+      'komunitas@buahbatu.test / petugas@buahbatu.test / anggota@buahbatu.test (Buah Batu Lestari); ' +
+      'komunitas@sukajadi.test / petugas@sukajadi.test / anggota@sukajadi.test (Sukajadi Bersih).'
   );
 }
 
