@@ -75,7 +75,14 @@ export class WeighSessionsService {
     return tx.weighedAt ?? tx.createdAt;
   }
 
-  private lineWeightsAndValues(lines: Array<{ direction: string; uom: string; qty: Prisma.Decimal; subtotal: Prisma.Decimal }>) {
+  private lineWeightsAndValues(
+    lines: Array<{ direction: string; uom: string; qty: Prisma.Decimal; subtotal: Prisma.Decimal }>,
+    fallbackKg?: Prisma.Decimal | number,
+    fallbackValue?: Prisma.Decimal | number
+  ) {
+    if (lines.length === 0) {
+      return { kg: round2(Number(fallbackKg ?? 0)), pcs: 0, value: round2(Number(fallbackValue ?? 0)) };
+    }
     let kg = 0;
     let pcs = 0;
     let value = 0;
@@ -198,6 +205,7 @@ export class WeighSessionsService {
           weighedAt: true,
           createdAt: true,
           updatedAt: true,
+          totalWeightKg: true,
           totalValue: true,
           lines: { select: { direction: true, uom: true, qty: true, subtotal: true } },
           // Sumber poin sama dengan detail sesi: jumlah entri EARN di buku poin setoran.
@@ -263,7 +271,7 @@ export class WeighSessionsService {
       b.transactionCount += 1;
       if (tx.status === 'SUBMITTED') b.submittedCount += 1;
       if (tx.status === 'VERIFIED') b.verifiedCount += 1;
-      const agg = this.lineWeightsAndValues(tx.lines);
+      const agg = this.lineWeightsAndValues(tx.lines, tx.totalWeightKg, tx.totalValue);
       // Pengurus tahap 4 (keputusan pemilik No. 8): angka utama hanya VERIFIED; yang SUBMITTED dihitung terpisah di pending*.
       if (tx.status === 'VERIFIED') {
         b.totalWeightKg = round2(b.totalWeightKg + agg.kg);
@@ -569,7 +577,7 @@ export class WeighSessionsService {
       }
 
       const outputLines = tx.lines.filter((l) => l.direction === 'OUTPUT');
-      const agg = this.lineWeightsAndValues(tx.lines);
+      const agg = this.lineWeightsAndValues(tx.lines, tx.totalWeightKg, tx.totalValue);
       const txVal = round2(Number(tx.totalValue));
 
       const isVerified = tx.status === 'VERIFIED';

@@ -14,7 +14,7 @@ import {
 import { AnomaliService } from '../komunitas/anomali.service';
 import { PENDING_OLDER_THAN_DAYS } from '../waste-transactions/waste-transactions-ringkasan.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { countedWeightLineWhere, round2, startOfMonthWib, WIB_OFFSET_MS } from '../common/report-metrics';
+import { countedLinelessDepositWhere, countedWeightLineWhere, round2, startOfMonthWib, WIB_OFFSET_MS } from '../common/report-metrics';
 import type { CancelReviewBulkDto, ReviewBulkDto } from './dto/admin-a1.dto';
 import { parseRangeOrMonth } from './admin-range';
 
@@ -152,7 +152,7 @@ export class AdminA1Service {
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new BadRequestException('Tanggal tidak valid');
     const base: Prisma.KomunitasWhereInput = { deletedAt: null, ...(region ? komunitasInRegion(region) : {}) };
     const cutoff = new Date(now.getTime() - PENDING_OLDER_THAN_DAYS * DAY_MS);
-    const [komunitas, lines, members, older, staff] = await Promise.all([
+    const [komunitas, lines, lineless, members, older, staff] = await Promise.all([
       this.prisma.komunitas.findMany({
         where: base,
         select: { id: true, name: true, kecamatan: true, lat: true, lng: true, verificationStatus: true, suspendedAt: true },
@@ -161,6 +161,10 @@ export class AdminA1Service {
       this.prisma.wasteTransactionLine.findMany({
         where: countedWeightLineWhere({ from, to }, region),
         select: { qty: true, transaction: { select: { komunitasId: true } } }
+      }),
+      this.prisma.wasteTransaction.findMany({
+        where: countedLinelessDepositWhere({ from, to }, region),
+        select: { komunitasId: true, totalWeightKg: true }
       }),
       this.prisma.komunitasMembership.groupBy({
         by: ['komunitasId'],
@@ -180,6 +184,7 @@ export class AdminA1Service {
     ]);
     const kg = new Map<string, number>();
     for (const l of lines) kg.set(l.transaction.komunitasId, (kg.get(l.transaction.komunitasId) ?? 0) + Number(l.qty));
+    for (const t of lineless) kg.set(t.komunitasId, (kg.get(t.komunitasId) ?? 0) + Number(t.totalWeightKg));
     const anggota = new Map(members.map((m) => [m.komunitasId, m._count._all]));
     const olderBy = new Map(older.map((m) => [m.komunitasId, m._count._all]));
     const withStaff = new Set(staff.map((s) => s.komunitasId));

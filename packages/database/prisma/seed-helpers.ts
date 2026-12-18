@@ -79,8 +79,20 @@ export async function seedAchievementTransactions(
   const existingCount = await prisma.wasteTransaction.count({ where: { komunitasId } });
   if (existingCount >= entries.length) return;
 
+  let runningPoints = 0;
+  if (anggotaMembershipId) {
+    const existingPts = await prisma.pointsLedgerEntry.aggregate({
+      where: { membershipId: anggotaMembershipId },
+      _sum: { points: true }
+    });
+    runningPoints = existingPts._sum.points ?? 0;
+  }
+
   for (const entry of entries) {
-    await prisma.wasteTransaction.create({
+    const unitPrice = DEMO_PRICE_PER_KG[entry.wasteType];
+    const subtotal = entry.totalWeightKg * unitPrice;
+    const txDate = new Date(Date.now() - entry.daysAgo * 24 * 60 * 60 * 1000);
+    const tx = await prisma.wasteTransaction.create({
       data: {
         komunitasId,
         petugasMembershipId,
@@ -88,11 +100,40 @@ export async function seedAchievementTransactions(
         wasteType: entry.wasteType,
         status: 'VERIFIED',
         totalWeightKg: entry.totalWeightKg,
-        totalValue: entry.totalWeightKg * DEMO_PRICE_PER_KG[entry.wasteType],
+        totalValue: subtotal,
         notes: entry.notes,
-        createdAt: new Date(Date.now() - entry.daysAgo * 24 * 60 * 60 * 1000)
+        weighedAt: txDate,
+        createdAt: txDate,
+        lines: {
+          create: [
+            {
+              material: entry.wasteType.replace(/_/g, ' '),
+              wasteType: entry.wasteType,
+              direction: 'OUTPUT',
+              qty: entry.totalWeightKg,
+              uom: 'KG',
+              unitPrice,
+              subtotal
+            }
+          ]
+        }
       }
     });
+    if (anggotaMembershipId) {
+      const points = Math.round(entry.totalWeightKg * 3) + 1;
+      runningPoints += points;
+      await prisma.pointsLedgerEntry.create({
+        data: {
+          membershipId: anggotaMembershipId,
+          transactionId: tx.id,
+          type: 'EARN',
+          points,
+          balanceAfter: runningPoints,
+          description: `Setoran ${entry.wasteType.replace(/_/g, ' ')}`,
+          createdAt: txDate
+        }
+      });
+    }
   }
 }
 

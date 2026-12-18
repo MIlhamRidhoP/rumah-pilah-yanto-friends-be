@@ -149,6 +149,34 @@ describe('C11/C16/UD24: Laporan admin memakai satu definisi setoran dan berat', 
     assert.equal(s.totalWeightKg, 1);
   });
 
+  it('setoran_lama_tanpa_baris_tetap_dihitung_lewat_totalWeightKg_di_laporan_dan_bulanan', async () => {
+    const ok = await setup();
+    const now = new Date();
+    const d = await prisma.wasteTransaction.create({
+      data: {
+        komunitasId: ok.k.id,
+        petugasMembershipId: ok.petugas.id,
+        anggotaMembershipId: ok.anggota.id,
+        wasteType: 'BESI',
+        status: 'VERIFIED',
+        totalWeightKg: 14,
+        totalValue: 112000,
+        weighedAt: now
+      }
+    });
+    trackDeposit(d.id);
+    const from = new Date(now.getTime() - 60_000).toISOString();
+    const to = new Date(now.getTime() + 60_000).toISOString();
+    const [summary, byType, monthly] = await Promise.all([
+      reports.getSummary(from, to, undefined, { komunitasId: ok.k.id }),
+      reports.getByWasteType(from, to, undefined, { komunitasId: ok.k.id }),
+      komunitasService.monthlySummary(ok.k.id)
+    ]);
+    assert.equal(summary.totalWeightKg, 14);
+    assert.equal(byType.find((t) => t.wasteType === 'BESI')?.totalWeightKg, 14);
+    assert.equal(monthly.totalWeightKg, 14);
+  });
+
   it('breakdown_wilayah_dan_jenis_mengikuti_rentang_dan_aturan_yang_sama', async () => {
     const ok = await setup();
     await deposit(ok, {
