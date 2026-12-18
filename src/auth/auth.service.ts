@@ -217,7 +217,7 @@ export class AuthService {
         memberships: { where: { status: 'ACTIVE' }, include: { komunitas: { select: { name: true, verificationStatus: true } } } }
       }
     });
-    if (!user) throw invalidOtp();
+    if (!user || user.status !== 'ACTIVE') throw invalidOtp();
 
     // Must NOT hand back a session here: this endpoint authenticates nothing but the OTP,
     // so returning tokens for an already-verified account would let anyone who knows an
@@ -240,7 +240,7 @@ export class AuthService {
     if (!record) throw invalidOtp();
 
     if (record.attempts >= OTP_MAX_ATTEMPTS) {
-      await this.prisma.emailVerificationOtp.update({ where: { id: record.id }, data: { consumedAt: new Date() } });
+      await this.prisma.emailVerificationOtp.updateMany({ where: { id: record.id, consumedAt: null }, data: { consumedAt: new Date() } });
       throw invalidOtp();
     }
 
@@ -249,7 +249,12 @@ export class AuthService {
       throw invalidOtp();
     }
 
-    await this.prisma.emailVerificationOtp.update({ where: { id: record.id }, data: { consumedAt: new Date() } });
+    // Konsumsi atomik: cegah pemakaian ulang OTP oleh dua permintaan paralel.
+    const consumed = await this.prisma.emailVerificationOtp.updateMany({
+      where: { id: record.id, consumedAt: null },
+      data: { consumedAt: new Date() }
+    });
+    if (consumed.count !== 1) throw invalidOtp();
     const verifiedUser = await this.prisma.user.update({
       where: { id: user.id },
       data: { emailVerifiedAt: new Date() },
@@ -289,6 +294,11 @@ export class AuthService {
       }
     }
 
+    // Jangan terbitkan token sesi penuh bila akun memakai MFA (harus tetap melewati challenge saat login).
+    if (verifiedUser.totpEnabledAt || (verifiedUser.mfaLockedUntil && verifiedUser.mfaLockedUntil > new Date())) {
+      return { tokens: null, pendingKomunitas: null };
+    }
+
     return { tokens: await this.issueTokens(this.toAuthUser(verifiedUser), verifiedUser.tokenVersion), pendingKomunitas: null };
   }
 
@@ -311,6 +321,11 @@ export class AuthService {
     return DEV_STATIC_OTP;
   }
 
+  private otpTtlMinutes(): number {
+    const raw = Number(this.config.get<number | string>('OTP_TTL_MINUTES'));
+    return Number.isInteger(raw) && raw >= 1 && raw <= 60 ? raw : OTP_TTL_MINUTES;
+  }
+
   /** Public so komunitas registration can reuse the same rate limiting and OTP hashing. */
   async issueEmailVerificationOtp(userId: string, email: string): Promise<void> {
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
@@ -321,7 +336,8 @@ export class AuthService {
 
     const otp = this.buatOtp();
     const otpHash = hashPassword(otp);
-    const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
+    const ttlMinutes = this.otpTtlMinutes();
+    const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000);
 
     // Kode lama yang belum terpakai batal begitu kode baru dibuat (A05), supaya tiap permintaan tidak menambah kode yang bisa ditebak.
     await this.prisma.$transaction([
@@ -330,7 +346,7 @@ export class AuthService {
     ]);
 
     try {
-      await this.mail.sendVerificationEmail(email, otp);
+      await this.mail.sendVerificationEmail(email, otp, ttlMinutes);
     } catch (err) {
       this.logger.error(`Failed to send verification email to ${email}`, err instanceof Error ? err.stack : undefined);
     }
@@ -349,7 +365,8 @@ export class AuthService {
 
     const otp = this.buatOtp();
     const otpHash = hashPassword(otp);
-    const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
+    const ttlMinutes = this.otpTtlMinutes();
+    const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000);
 
     // Kode lama yang belum terpakai batal begitu kode baru dibuat (A05).
     await this.prisma.$transaction([
@@ -358,7 +375,7 @@ export class AuthService {
     ]);
 
     try {
-      await this.mail.sendOtpEmail(user.email, otp);
+      await this.mail.sendOtpEmail(user.email, otp, ttlMinutes);
     } catch (err) {
       this.logger.error(`Failed to send OTP email to ${user.email}`, err instanceof Error ? err.stack : undefined);
     }
@@ -386,7 +403,7 @@ export class AuthService {
     if (!record) throw invalidOtp();
 
     if (record.attempts >= OTP_MAX_ATTEMPTS) {
-      await this.prisma.passwordResetOtp.update({ where: { id: record.id }, data: { consumedAt: new Date() } });
+      await this.prisma.passwordResetOtp.updateMany({ where: { id: record.id, consumedAt: null }, data: { consumedAt: new Date() } });
       throw invalidOtp();
     }
 
@@ -395,7 +412,12 @@ export class AuthService {
       throw invalidOtp();
     }
 
-    await this.prisma.passwordResetOtp.update({ where: { id: record.id }, data: { consumedAt: new Date() } });
+    // Konsumsi atomik: cegah pemakaian ulang OTP oleh dua permintaan paralel.
+    const consumed = await this.prisma.passwordResetOtp.updateMany({
+      where: { id: record.id, consumedAt: null },
+      data: { consumedAt: new Date() }
+    });
+    if (consumed.count !== 1) throw invalidOtp();
 
     const resetToken = this.jwt.sign(
       // tokenVersion membuat token sekali pakai (A01): resetPassword menaikkan tokenVersion, jadi token yang sama tidak lolos lagi.
@@ -448,9 +470,19 @@ export class AuthService {
     if (!user || user.status === 'DELETED') throw invalidToken();
 
     // Bersyarat pada tokenVersion di token: atomik, jadi dua pemakaian bersamaan pun hanya satu yang menulis.
-    const { count } = await this.prisma.user.updateMany({
-      where: { id: user.id, tokenVersion: payload.tokenVersion },
-      data: { passwordHash: hashPassword(newPassword), tokenVersion: { increment: 1 }, mustChangePassword: false }
+    // Sekaligus cabut seluruh baris UserSession aktif agar daftar perangkat tetap konsisten dengan tokenVersion.
+    const { count } = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.updateMany({
+        where: { id: user.id, tokenVersion: payload.tokenVersion },
+        data: { passwordHash: hashPassword(newPassword), tokenVersion: { increment: 1 }, mustChangePassword: false }
+      });
+      if (updated.count === 1) {
+        await tx.userSession.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: new Date() }
+        });
+      }
+      return updated;
     });
     if (count !== 1) throw invalidToken();
 
@@ -599,6 +631,10 @@ export class AuthService {
           mustChangePassword: false,
           tokenVersion: { increment: 1 }
         }
+      });
+      await tx.userSession.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() }
       });
       await tx.auditLog.create({
         data: {

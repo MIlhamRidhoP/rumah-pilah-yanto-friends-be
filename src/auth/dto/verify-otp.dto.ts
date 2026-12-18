@@ -1,4 +1,4 @@
-import { IsEmail, IsString, Length } from 'class-validator';
+import { IsEmail, IsString, Length, Matches } from 'class-validator';
 import { NormalizeEmail } from '../../common/email';
 
 export class VerifyOtpDto {
@@ -7,6 +7,7 @@ export class VerifyOtpDto {
   email!: string;
 
   @IsString()
-  @Length(6, 6)
+  @Length(6, 6, { message: 'Kode harus terdiri dari 6 angka' })
+  @Matches(/^\d{6}$/, { message: 'Kode harus terdiri dari 6 angka' })
   otp!: string;
 }

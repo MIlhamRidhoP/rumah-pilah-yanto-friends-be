@@ -1,5 +1,5 @@
-import { plainToInstance, Type } from 'class-transformer';
-import { IsIn, IsNumber, IsOptional, IsString, ValidateIf, validateSync } from 'class-validator';
+import { plainToInstance, Transform, Type } from 'class-transformer';
+import { IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateIf, validateSync } from 'class-validator';
 
 class EnvironmentVariables {
   @IsIn(['development', 'production', 'test'])
@@ -28,6 +28,17 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   ALLOW_STATIC_OTP?: string;
+
+  // Masa berlaku OTP verifikasi email & reset kata sandi dalam menit (bawaan 10).
+  @IsOptional()
+  @Transform(({ obj }: { obj: Record<string, unknown> }) => {
+    const raw = obj.OTP_TTL_MINUTES;
+    return raw === '' || raw === undefined || raw === null ? 10 : Number(raw);
+  })
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  OTP_TTL_MINUTES = 10;
 
   @IsOptional()
   @IsString()
@@ -91,6 +102,11 @@ class EnvironmentVariables {
   @Type(() => Number)
   @IsNumber()
   SMTP_PORT = 465;
+
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => (value === '' ? undefined : value))
+  @IsIn(['true', 'false'])
+  SMTP_SECURE?: 'true' | 'false';
 
   @IsOptional()
   @IsString()

@@ -20,6 +20,7 @@ export class RegisterDto {
   phone?: string;
 
   @IsString()
-  @MinLength(6)
+  @MinLength(6, { message: 'Kata sandi minimal 6 karakter' })
+  @MaxLength(72, { message: 'Kata sandi maksimal 72 karakter' })
   password!: string;
 }
