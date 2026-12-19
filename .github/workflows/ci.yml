@@ -14,7 +14,8 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          # Nilai sekali pakai per proses CI; database hilang setelah proses selesai.
+          POSTGRES_PASSWORD: ${{ github.run_id }}
           POSTGRES_DB: rumahpilah_test
         ports:
           - 5432:5432
@@ -25,14 +26,14 @@ jobs:
           --health-retries 5
 
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rumahpilah_test?schema=public
+      DATABASE_URL: postgresql://postgres:${{ github.run_id }}@localhost:5432/rumahpilah_test?schema=public
 
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 9.15.0
 
@@ -43,7 +44,10 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Generate Prisma client
+        run: pnpm --filter @green-community/database run generate
 
       - name: Check packages/types sync
         run: node scripts/check-types-sync.mjs

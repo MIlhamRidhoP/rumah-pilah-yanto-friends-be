@@ -6,7 +6,7 @@ import 'reflect-metadata';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { ExecutionContext, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { RolesGuard } from '../common/guards/roles.guard';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -252,7 +252,7 @@ describe('Akses', () => {
     await assert.rejects(svc.get(noScopeId), (e: unknown) => e instanceof ForbiddenException && /wilayah tugas/.test(e.message));
   });
 
-  // Penguji live sekali melihat 404 pada GET /admin/action-queue/items?pageSize=1. Kode tidak punya jalur 404 untuk daftar ini:
+  // Penguji live sekali melihat 404 pada GET /admin/action-queue/items?pageSize=1 (penyebab: komunitas dihapus di tengah pembacaan, lihat tes berikutnya):
   // kondisi tanpa data harus 200 berisi daftar kosong; penolakan hanya 403 (Admin Wilayah tanpa wilayah / komunitas di luar wilayah).
   it('items: tanpa 404 untuk pageSize=1, komunitas tak ada, atau Admin Wilayah tanpa data', async () => {
     const one = await svc.items(superId, { pageSize: 1 });
@@ -268,6 +268,24 @@ describe('Akses', () => {
     const kosong = await svc.items(sepi, { jenis: 'SETORAN_MENUNGGU', pageSize: 1 }); // moderasi post global tetap tampil untuk semua admin
     assert.deepEqual(kosong.items, []);
     assert.equal(kosong.total, 0);
+  });
+
+  it('items: komunitas yang dihapus di tengah pembacaan dilewati; galat lain tetap dilempar', async () => {
+    const lain = new AdminActionQueueService(prisma);
+    const anomali = (lain as unknown as { anomali: { list: (...a: unknown[]) => Promise<unknown> } }).anomali;
+    let dipanggil = 0;
+    anomali.list = async () => {
+      dipanggil += 1;
+      throw new NotFoundException('Komunitas tidak ditemukan');
+    };
+    const res = await lain.items(scopedId, { jenis: 'ANOMALI', pageSize: 1 });
+    assert.ok(dipanggil > 0);
+    assert.deepEqual(res.items, []);
+
+    anomali.list = async () => {
+      throw new Error('basis data putus');
+    };
+    await assert.rejects(lain.items(scopedId, { jenis: 'ANOMALI', pageSize: 1 }), /basis data putus/);
   });
 
   it('items: Admin Wilayah tanpa regionScope dan komunitas luar wilayah ditolak 403 (bukan 404)', async () => {

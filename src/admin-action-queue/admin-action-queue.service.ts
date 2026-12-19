@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@green-community/database';
 import { komunitasInRegion, regionScopeForActor } from '../common/admin-wilayah';
 import { PENDING_OLDER_THAN_DAYS } from '../waste-transactions/waste-transactions-ringkasan.service';
@@ -404,9 +404,20 @@ export class AdminActionQueueService {
     for (let i = 0; i < ks.length; i += ANOMALY_CONCURRENCY) {
       const chunk = ks.slice(i, i + ANOMALY_CONCURRENCY);
       const lists = await Promise.all(
-        chunk.map((k) => this.anomali.list(k.id, { from: query.from, to: query.to, status: 'open' }).then((l) => ({ k, l })))
+        chunk.map((k) =>
+          this.anomali
+            .list(k.id, { from: query.from, to: query.to, status: 'open' })
+            .then((l) => ({ k, l }))
+            .catch((e: unknown) => {
+              // Komunitas dihapus setelah daftar di atas diambil: lewati komunitas itu, jangan menggagalkan seluruh antrean.
+              if (e instanceof NotFoundException) return null;
+              throw e;
+            })
+        )
       );
-      for (const { k, l } of lists) {
+      for (const hasil of lists) {
+        if (!hasil) continue;
+        const { k, l } = hasil;
         for (const a of l.items) {
           const at = new Date(a.occurredAt);
           const t = a.title as Record<string, unknown>;

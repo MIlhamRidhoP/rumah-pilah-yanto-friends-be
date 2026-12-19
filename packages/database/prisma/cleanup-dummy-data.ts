@@ -86,7 +86,11 @@ const MELATI_CORE_USER_EMAILS = ['petugas@tpsmelati.id', 'komunitas@tpsmelati.id
 
 async function main() {
   console.log(`\n=== cleanup-dummy-data (${EXECUTE ? 'EXECUTE — will write' : 'DRY RUN — no writes'}) ===`);
-  console.log(`DB: ${process.env.DATABASE_URL?.replace(/:\/\/[^@]*@/, '://***@') ?? '(DATABASE_URL not set)'}\n`);
+  // Ditanyakan ke server, bukan dibaca dari DATABASE_URL: yang tampil adalah database yang benar-benar terhubung, tanpa kredensial.
+  const [server] = await prisma.$queryRaw<{ db: string; addr: string | null; port: string }[]>`
+    select current_database() as db, host(inet_server_addr()) as addr, current_setting('port') as port
+  `;
+  console.log(`DB: ${server.db} (server ${server.addr ?? 'socket lokal'}, port ${server.port})\n`);
 
   // ---------- Resolve targets ----------
   const wipeSlugs = [...DEMO_KOMUNITAS_SLUGS, ...TEST_KOMUNITAS_SLUGS];

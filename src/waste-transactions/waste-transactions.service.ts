@@ -39,6 +39,7 @@ import { bolehVerifikasi, hitungPemisahanTugas, labelVerifikasiOleh } from './pe
 import { wasteTypeText } from './waste-type-label';
 import { extraFilters } from './waste-transactions-ringkasan.service';
 import { ilikeContains, ilikeEquals } from '../common/teks-like';
+import { bandingTeks } from '../common/banding-teks';
 
 /** Selisih jam perangkat yang masih dianggap "sekarang" saat memeriksa tanggal timbang. */
 const WEIGHED_AT_FUTURE_TOLERANCE_MS = 10 * 60 * 1000;
@@ -466,7 +467,7 @@ export class WasteTransactionsService {
     const outgoing = (dto.lines ?? [])
       .filter((l) => (l.direction ?? 'OUTPUT') === 'OUTPUT')
       .map(key)
-      .sort()
+      .sort(bandingTeks)
       .join('\n');
     const duplicates = candidates
       .filter((c) => {
@@ -927,7 +928,7 @@ export class WasteTransactionsService {
       const current = await tx.wasteTransaction.findUniqueOrThrow({ where: { id }, include: { ...TRANSACTION_INCLUDE, lines: true } });
       const sameLines =
         beforeLines.length === resolvedLines.length &&
-        beforeLines.map(lineKey).sort().join('\n') === resolvedLines.map(lineKey).sort().join('\n');
+        beforeLines.map(lineKey).sort(bandingTeks).join('\n') === resolvedLines.map(lineKey).sort(bandingTeks).join('\n');
       const sameWeighedAt = !nextWeighedAt || (current.weighedAt?.getTime() ?? current.createdAt.getTime()) === nextWeighedAt.getTime();
       if (
         sameLines &&
@@ -1459,7 +1460,7 @@ export class WasteTransactionsService {
     }) => [l.catalogItemId ?? '', l.material, l.wasteType, l.direction ?? 'OUTPUT', Number(l.qty), l.uom, Number(l.unitPrice)].join('|');
     const tanpaPerubahan =
       barisSaatIni.length === prep.resolvedLines.length &&
-      barisSaatIni.map(kunciBaris).sort().join('\n') === prep.resolvedLines.map(kunciBaris).sort().join('\n') &&
+      barisSaatIni.map(kunciBaris).sort(bandingTeks).join('\n') === prep.resolvedLines.map(kunciBaris).sort(bandingTeks).join('\n') &&
       (!prep.nextWeighedAt || (transaction.weighedAt ?? transaction.createdAt).getTime() === prep.nextWeighedAt.getTime()) &&
       transaction.wasteType === prep.primaryWasteType &&
       Number(transaction.totalWeightKg) === totalWeightKg &&

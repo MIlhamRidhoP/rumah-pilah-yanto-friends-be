@@ -101,7 +101,7 @@ async function verifyConnectedServer(url: URL): Promise<string> {
   if (addr !== null && !isLoopbackOrPrivate(addr)) {
     throw new Error(`Ditolak: server melaporkan alamat publik ${addr}. Seed ini hanya untuk database lokal.`);
   }
-  return `${url.hostname}:${expectedPort}/${db} (server ${addr ?? 'socket lokal'}, port ${port})`;
+  return `${db} (server ${addr ?? 'socket lokal'}, port ${port})`;
 }
 
 const DAY = 24 * 60 * 60 * 1000;

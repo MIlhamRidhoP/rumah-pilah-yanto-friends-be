@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@green-community/database';
+import { bandingTeks } from '../common/banding-teks';
 
 /**
  * Kunci per komunitas supaya hitung "Pengurus/Petugas aktif terakhir" + tulis tidak balapan (dilepas saat transaksi selesai).
@@ -20,7 +21,7 @@ export async function assertUserNotLastActiveStaff(tx: Prisma.TransactionClient,
     where: { userId, status: 'ACTIVE', role: { in: ['PETUGAS', 'PENGURUS'] }, komunitas: { deletedAt: null } },
     select: { komunitasId: true, role: true }
   });
-  const komunitasIds = [...new Set(mine.map((m) => m.komunitasId))].sort();
+  const komunitasIds = [...new Set(mine.map((m) => m.komunitasId))].sort(bandingTeks);
   for (const komunitasId of komunitasIds) {
     await lockStaffChange(tx, komunitasId);
     const roles = new Set(mine.filter((m) => m.komunitasId === komunitasId).map((m) => m.role));

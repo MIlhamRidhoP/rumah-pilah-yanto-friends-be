@@ -40,8 +40,8 @@ interface KpiMetric {
 }
 
 function cumulativeMetric(dates: Date[], monthKeys: string[]): KpiMetric {
-  const sortedKeys = dates.map(monthKeyWib).sort();
-  const trend = monthKeys.map((key) => sortedKeys.filter((k) => k <= key).length);
+  const kunciBulan = dates.map(monthKeyWib);
+  const trend = monthKeys.map((key) => kunciBulan.filter((k) => k <= key).length);
   const current = trend[trend.length - 1];
   const previous = trend[trend.length - 2] ?? 0;
   return { value: current, deltaPercent: deltaPercent(current, previous), trend };

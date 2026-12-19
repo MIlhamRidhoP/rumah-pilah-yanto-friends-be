@@ -55,4 +55,7 @@ async function bootstrap() {
   console.log(`Green Community API listening on http://localhost:${port}/api`);
 }
 
-bootstrap();
+bootstrap().catch((e) => {
+  console.error('API gagal dinyalakan:', e);
+  process.exit(1);
+});

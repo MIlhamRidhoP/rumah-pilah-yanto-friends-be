@@ -55,7 +55,7 @@ export function TanpaTandaKurung(options?: ValidationOptions): PropertyDecorator
  */
 export const KARAKTER_TAK_TAMPAK =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2800\u3164\uFE00-\uFE0E\uFEFF\uFFA0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/u;
+  /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]|\u034F|[\uFE00-\uFE0E]|[\u{E0100}-\u{E01EF}]/u;
 
 /** True bila ada U+FE0F yang TIDAK menempel pada piktograf emoji/dasar keycap: dipakai menyamarkan nama atau membuatnya tampak kosong. */
 export function variationSelectorMenyamar(s: string): boolean {

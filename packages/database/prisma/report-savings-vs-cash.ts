@@ -244,7 +244,7 @@ async function main(): Promise<void> {
       console.log(csvLine([kName, g.transactionId, t?.status ?? '', email, g._count.id, g._sum.points ?? 0, t ? expected(num(t.totalWeightKg)) : '']));
     }
     console.log(`RINGKASAN 5: ${dupGroups.length} setoran punya lebih dari satu baris EARN; ${dupVerified} di antaranya berstatus VERIFIED.`);
-    for (const [k, n] of [...perKomunitasDup.entries()].sort()) console.log(`  per komunitas: ${k}: ${n}`);
+    for (const [k, n] of [...perKomunitasDup.entries()].sort(([a], [b]) => a.localeCompare(b))) console.log(`  per komunitas: ${k}: ${n}`);
     console.log('  Catatan: koreksi dan penyelesaian normal memindahkan baris EARN lama menjadi ADJUST (transactionId null), jadi dua EARN pada satu setoran menandakan updateStatus dipanggil dua kali. Perbaikan K9 tidak menyembuhkan data ini (keputusan tim K13).');
   } finally {
     await prisma.$disconnect();
