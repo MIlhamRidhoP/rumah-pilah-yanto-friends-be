@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@green-community/database';
 import { PrismaService } from '../prisma/prisma.service';
-import { depositDate, round2, WIB_OFFSET_MS } from '../common/report-metrics';
+import { depositDate, effectiveWeightKg, round2, WIB_OFFSET_MS } from '../common/report-metrics';
+import { wasteTypeText } from '../waste-transactions/waste-type-label';
 
 export type RekapGranularitas = 'harian' | 'mingguan' | 'bulanan';
 
@@ -119,6 +120,7 @@ export class RekapService {
     const txs = await this.prisma.wasteTransaction.findMany({
       where: this.depositWhere(komunitasId, fromDay, toDay, 'VERIFIED'),
       select: {
+        totalWeightKg: true,
         totalValue: true,
         anggotaMembershipId: true,
         lines: { select: { direction: true, uom: true, qty: true } },
@@ -130,7 +132,7 @@ export class RekapService {
     let poin = 0;
     const anggota = new Set<string>();
     for (const t of txs) {
-      for (const l of t.lines) if (l.direction === 'OUTPUT' && l.uom === 'KG') kg += Number(l.qty);
+      kg += effectiveWeightKg(t);
       nilai += Number(t.totalValue);
       poin += t.pointsLedger.reduce((s, e) => s + e.points, 0);
       if (t.anggotaMembershipId) anggota.add(t.anggotaMembershipId);
@@ -199,6 +201,8 @@ export class RekapService {
       this.prisma.wasteTransaction.findMany({
         where: this.depositWhere(komunitasId, fromDay, toDay, 'VERIFIED'),
         select: {
+          wasteType: true,
+          totalWeightKg: true,
           totalValue: true,
           weighedAt: true,
           createdAt: true,
@@ -221,7 +225,7 @@ export class RekapService {
       }),
       this.prisma.wasteTransaction.findMany({
         where: this.depositWhere(komunitasId, fromDay, toDay, 'SUBMITTED'),
-        select: { totalValue: true, lines: { select: { direction: true, uom: true, qty: true } } }
+        select: { totalWeightKg: true, totalValue: true, lines: { select: { direction: true, uom: true, qty: true } } }
       }),
       this.totals(komunitasId, fromDay, toDay),
       this.totals(komunitasId, prevFrom, prevTo),
@@ -240,25 +244,42 @@ export class RekapService {
 
     for (const t of txs) {
       let kgTx = 0;
-      for (const l of t.lines) {
-        if (l.direction !== 'OUTPUT') continue;
-        const key = l.catalogItemId ?? `lain:${l.material}`;
+      if (t.lines.length === 0) {
+        const legacyKg = Number(t.totalWeightKg);
+        kgTx = legacyKg;
+        const key = `lain:${t.wasteType}`;
         const row = perJenis.get(key) ?? {
-          catalogItemId: l.catalogItemId,
-          sku: l.catalogItem?.sku ?? null,
-          nama: l.catalogItem?.name ?? l.material,
+          catalogItemId: null,
+          sku: null,
+          nama: wasteTypeText(t.wasteType),
           kg: 0,
           pcs: 0,
           nilai: 0
         };
-        if (l.uom === 'KG') {
-          row.kg += Number(l.qty);
-          kgTx += Number(l.qty);
-        } else {
-          row.pcs += Number(l.qty);
-        }
-        row.nilai += Number(l.subtotal);
+        row.kg += legacyKg;
+        row.nilai += Number(t.totalValue);
         perJenis.set(key, row);
+      } else {
+        for (const l of t.lines) {
+          if (l.direction !== 'OUTPUT') continue;
+          const key = l.catalogItemId ?? `lain:${l.material}`;
+          const row = perJenis.get(key) ?? {
+            catalogItemId: l.catalogItemId,
+            sku: l.catalogItem?.sku ?? null,
+            nama: l.catalogItem?.name ?? l.material,
+            kg: 0,
+            pcs: 0,
+            nilai: 0
+          };
+          if (l.uom === 'KG') {
+            row.kg += Number(l.qty);
+            kgTx += Number(l.qty);
+          } else {
+            row.pcs += Number(l.qty);
+          }
+          row.nilai += Number(l.subtotal);
+          perJenis.set(key, row);
+        }
       }
       const bucket = bucketByKey.get(keyOf(wibDayIndex(depositDate(t))));
       if (bucket) {
@@ -307,7 +328,7 @@ export class RekapService {
     let menungguKg = 0;
     let menungguNilai = 0;
     for (const t of menunggu) {
-      for (const l of t.lines) if (l.direction === 'OUTPUT' && l.uom === 'KG') menungguKg += Number(l.qty);
+      menungguKg += effectiveWeightKg(t);
       menungguNilai += Number(t.totalValue);
     }
 

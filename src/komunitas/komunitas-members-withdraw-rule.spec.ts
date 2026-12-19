@@ -1,5 +1,5 @@
 /**
- * Daftar anggota komunitas memuat withdrawRule (chip "Baru") tanpa saldo.
+ * Daftar anggota komunitas memuat withdrawRule (chip "Baru").
  * Berjalan di rumahpilah_test. Jalankan: pnpm exec tsx --test src/komunitas/komunitas-members-withdraw-rule.spec.ts
  */
 import 'reflect-metadata';
@@ -46,10 +46,8 @@ describe('KomunitasService.listMembers withdrawRule', () => {
     assert.deepEqual(by.get(baru.id), { isNewMember: true, verifiedDeposits: 1, minDeposits: 3 });
     assert.deepEqual(by.get(cukup.id), { isNewMember: false, verifiedDeposits: 3, minDeposits: 3 });
     assert.deepEqual(by.get(lama.id), { isNewMember: false, verifiedDeposits: 0, minDeposits: 3 });
-    assert.ok(
-      res.items.every((i) => !('balance' in i) && !('saldo' in i)),
-      'tanpa saldo'
-    );
+    // Saldo tabungan ikut dikirim sejak Pengurus tahap 5 (rute hanya untuk staf); di sini tidak ada buku tabungan, jadi 0.
+    assert.ok(res.items.every((i) => i.balance === 0));
 
     await prisma.komunitas.update({ where: { id: k.id }, data: { withdrawMinDeposits: 0 } });
     const nol = await service.listMembers(k.id, 'ANGGOTA');

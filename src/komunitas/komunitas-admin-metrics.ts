@@ -68,16 +68,21 @@ export async function loadAdminMetrics(
   const cutoff = new Date(now.getTime() - PENDING_OLDER_THAN_DAYS * 24 * 60 * 60 * 1000);
   const pendingWhere: Prisma.WasteTransactionWhereInput = { komunitasId: { in: ids }, status: 'SUBMITTED', deletedAt: null };
   const [weights, deposits, pending, older, staff] = await Promise.all([
-    // Berat: jumlah baris OUTPUT berat KG (definisi laporan admin), tanggal setoran = tanggal timbang (cadangan tanggal catat).
+    // Berat: jumlah baris OUTPUT berat KG bila transaksi memiliki rincian; cadangan totalWeightKg untuk data lama tanpa baris.
     prisma.$queryRaw<{ komunitasId: string; kg: Prisma.Decimal | null }[]>`
-      SELECT t."komunitasId" AS "komunitasId", COALESCE(SUM(l.qty), 0) AS kg
-      FROM waste_transaction_lines l
-      JOIN waste_transactions t ON t.id = l."transactionId"
+      SELECT t."komunitasId" AS "komunitasId",
+        COALESCE(SUM(CASE
+          WHEN EXISTS (SELECT 1 FROM waste_transaction_lines lx WHERE lx."transactionId" = t.id)
+            THEN COALESCE((
+              SELECT SUM(l.qty) FROM waste_transaction_lines l
+              WHERE l."transactionId" = t.id AND l.direction::text = 'OUTPUT' AND l.uom::text = 'KG'
+            ), 0)
+          ELSE t."totalWeightKg"
+        END), 0) AS kg
+      FROM waste_transactions t
       WHERE t."komunitasId" IN (${Prisma.join(ids)})
         AND t."deletedAt" IS NULL
         AND t.status::text IN ('SUBMITTED', 'VERIFIED')
-        AND l.direction::text = 'OUTPUT'
-        AND l.uom::text = 'KG'
         AND COALESCE(t."weighedAt", t."createdAt") >= ${period.from}
         AND COALESCE(t."weighedAt", t."createdAt") <= ${period.to}
       GROUP BY t."komunitasId"`,

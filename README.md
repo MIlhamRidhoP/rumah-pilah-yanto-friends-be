@@ -71,14 +71,16 @@ Divalidasi di [src/config/env.validation.ts](src/config/env.validation.ts); apli
 | `API_PORT` | Opsional | `3333` | Port server. |
 | `JWT_ACCESS_TTL` | Opsional | `15m` | Masa berlaku access token. |
 | `JWT_REFRESH_TTL` | Opsional | `7d` | Masa berlaku refresh token. |
+| `OTP_TTL_MINUTES` | Opsional | `10` | Masa berlaku kode OTP verifikasi email dan reset kata sandi dalam menit (`1`–`60`). Samakan dengan `NEXT_PUBLIC_OTP_TTL_MINUTES` di frontend. |
 | `MFA_SECRET_ENCRYPTION_KEY` | Opsional di dev, **wajib di production** | — | Kunci enkripsi rahasia TOTP (64 karakter hex atau base64 untuk 32 byte). Bila kosong di dev, kunci diturunkan dari `JWT_ACCESS_SECRET`. |
 | `CORS_ORIGIN` | Opsional | `https://rumahpilah.org` | Alamat frontend; pisahkan dengan koma bila lebih dari satu. **Hanya berlaku saat `NODE_ENV=production`.** Di development CORS sudah terbuka otomatis, jadi tidak perlu diisi untuk setup lokal. |
 | `TRUST_PROXY` | Opsional | `false` | Jumlah hop reverse proxy yang dipercaya (mis. `1`) agar batas laju menghitung IP pengunjung, bukan IP proxy. Wajib disetel saat deploy di belakang proxy; `true` ditolak (dianggap `false`). |
 | `STORAGE_DRIVER` | Opsional | `local` | `local` (berkas di folder `storage/`, dilayani di `/uploads`) atau `ftp`. |
 | `FTP_HOST`, `FTP_USER`, `FTP_PASSWORD`, `STATICS_PUBLIC_URL` | Wajib **hanya jika** `STORAGE_DRIVER=ftp` | — | Kredensial FTP dan URL publik berkas statis. |
 | `FTP_PORT` | Opsional | `21` | Port FTP. |
-| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` | Opsional | — | Pengiriman email lewat SMTP; ketiganya harus terisi agar aktif. |
-| `SMTP_PORT` | Opsional | `465` | Port 465 memakai koneksi aman (TLS). |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` | Opsional | — | Pengiriman email lewat SMTP. Di `production` ketiganya wajib terisi; di luar `production`, `SMTP_HOST` dapat dipakai tanpa `SMTP_USER`/`SMTP_PASSWORD` untuk sandbox lokal seperti Mailpit. |
+| `SMTP_PORT` | Opsional | `465` | Port SMTP (`465` SMTPS, `587` STARTTLS, `1025` Mailpit lokal). |
+| `SMTP_SECURE` | Opsional | Otomatis (`true` bila port `465`) | `'true'` untuk TLS implisit atau `'false'` untuk STARTTLS/Mailpit. |
 | `RESEND_API_KEY` | Opsional | — | Alternatif pengiriman email lewat Resend; dipakai hanya bila SMTP tidak dikonfigurasi. |
 | `MAIL_FROM` | Opsional | `Rumah Pilah <onboarding@resend.dev>` | Alamat pengirim email. |
 | `REDIS_URL` | Opsional | — | Divalidasi tetapi **belum dipakai** kode. |

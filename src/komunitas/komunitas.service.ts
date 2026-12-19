@@ -32,7 +32,7 @@ import { assertStaffQuota, isStaffRole, staffCounts } from './kuota-staf';
 import { lockStaffChange as lockStaffChangeShared } from './staf-terakhir';
 import { ADMIN_MEMORY_SORTS, loadAdminMetrics, needsAttention, resolveAdminPeriod } from './komunitas-admin-metrics';
 import { activePengurusUserIds, adminReason, isAdminActor, notifyPengurusAdminChange, withAdminMark } from '../common/admin-ubah-data';
-import { depositDateWhere, startOfMonthWib } from '../common/report-metrics';
+import { depositDateWhere, round2, startOfMonthWib } from '../common/report-metrics';
 import {
   EXPORT_MAX_ROWS,
   EXPORT_MIME,
@@ -1931,24 +1931,40 @@ export class KomunitasService {
     const monthStart = startOfMonthWib();
     // E05/UA27 (K6): bulan menurut tanggal timbang (cadangan createdAt untuk data lama), tanpa ditolak.
     // Pengurus tahap 4 (keputusan pemilik No. 8): angka utama (totalWeightKg, transactionCount) kini hanya VERIFIED; yang menunggu
-    // verifikasi (SUBMITTED) dipisah di `pending`.
-    const [verified, pending] = await Promise.all(
-      (['VERIFIED', 'SUBMITTED'] as const).map((status) =>
+    // verifikasi (SUBMITTED) dipisah di `pending`. Berat memakai aturan seragam: baris OUTPUT+KG, cadangan totalWeightKg bila tanpa baris.
+    const sumForStatus = async (status: 'VERIFIED' | 'SUBMITTED') => {
+      const where: Prisma.WasteTransactionWhereInput = {
+        komunitasId: id,
+        deletedAt: null,
+        status,
+        ...depositDateWhere({ from: monthStart })
+      };
+      const [agg, lineAgg, linelessAgg] = await Promise.all([
+        this.prisma.wasteTransaction.aggregate({ where, _sum: { totalValue: true }, _count: true }),
+        this.prisma.wasteTransactionLine.aggregate({
+          where: { direction: 'OUTPUT', uom: 'KG', transaction: where },
+          _sum: { qty: true }
+        }),
         this.prisma.wasteTransaction.aggregate({
-          where: { komunitasId: id, deletedAt: null, status, ...depositDateWhere({ from: monthStart }) },
-          _sum: { totalWeightKg: true, totalValue: true },
-          _count: true
+          where: { ...where, lines: { none: {} } },
+          _sum: { totalWeightKg: true }
         })
-      )
-    );
+      ]);
+      return {
+        weightKg: round2(Number(lineAgg._sum.qty ?? 0) + Number(linelessAgg._sum.totalWeightKg ?? 0)),
+        count: agg._count,
+        value: Number(agg._sum.totalValue ?? 0)
+      };
+    };
+    const [verified, pending] = await Promise.all([sumForStatus('VERIFIED'), sumForStatus('SUBMITTED')]);
     return {
-      totalWeightKg: Number(verified._sum.totalWeightKg ?? 0),
-      transactionCount: verified._count,
-      totalValue: Number(verified._sum.totalValue ?? 0),
+      totalWeightKg: verified.weightKg,
+      transactionCount: verified.count,
+      totalValue: verified.value,
       pending: {
-        count: pending._count,
-        weightKg: Number(pending._sum.totalWeightKg ?? 0),
-        value: Number(pending._sum.totalValue ?? 0)
+        count: pending.count,
+        weightKg: pending.weightKg,
+        value: pending.value
       }
     };
   }
@@ -2146,7 +2162,7 @@ export class KomunitasService {
           }
         });
         if (this.notifications) {
-          const roleText = dto.role === 'PENGURUS' ? 'Petugas' : dto.role === 'PETUGAS' ? 'Pencatat Komunitas' : 'Anggota';
+          const roleText = dto.role === 'PENGURUS' ? 'Pengurus' : dto.role === 'PETUGAS' ? 'Petugas' : 'Anggota';
           this.notifications
             .notify(
               user.id,

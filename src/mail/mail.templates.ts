@@ -255,11 +255,11 @@ function renderText(lines: string[]): string {
   ].join('\n');
 }
 
-export function verificationEmail(otp: string): MailContent {
+export function verificationEmail(otp: string, ttlMinutes = 10): MailContent {
   return {
     subject: 'Kode verifikasi email Rumah Pilah',
     html: renderLayout({
-      preheader: `${otp} adalah kode verifikasi email Anda. Berlaku 10 menit.`,
+      preheader: `${otp} adalah kode verifikasi email Anda. Berlaku ${ttlMinutes} menit.`,
       heading: 'Satu langkah lagi, akun Anda siap',
       intro: [
         'Terima kasih sudah bergabung dengan Rumah Pilah. Masukkan kode di bawah ini pada halaman verifikasi untuk mengaktifkan akun Anda.'
@@ -267,7 +267,7 @@ export function verificationEmail(otp: string): MailContent {
       code: {
         value: otp,
         caption: 'Kode verifikasi email',
-        expiryNote: 'Kode berlaku selama 10 menit sejak email ini dikirim.'
+        expiryNote: `Kode berlaku selama ${ttlMinutes} menit sejak email ini dikirim dan hanya dapat digunakan satu kali.`
       },
       notice: {
         tone: 'warning',
@@ -283,18 +283,18 @@ export function verificationEmail(otp: string): MailContent {
       '',
       `Kode verifikasi email: ${otp}`,
       '',
-      'Kode berlaku selama 10 menit sejak email ini dikirim.',
+      `Kode berlaku selama ${ttlMinutes} menit sejak email ini dikirim dan hanya dapat digunakan satu kali.`,
       '',
       'Jaga kerahasiaan kode Anda. Tim Rumah Pilah tidak pernah meminta kode ini melalui telepon, WhatsApp, atau pesan lainnya.'
     ])
   };
 }
 
-export function passwordResetEmail(otp: string): MailContent {
+export function passwordResetEmail(otp: string, ttlMinutes = 10): MailContent {
   return {
     subject: 'Kode reset kata sandi Rumah Pilah',
     html: renderLayout({
-      preheader: `${otp} adalah kode reset kata sandi Anda. Berlaku 10 menit.`,
+      preheader: `${otp} adalah kode reset kata sandi Anda. Berlaku ${ttlMinutes} menit.`,
       heading: 'Atur ulang kata sandi Anda',
       intro: [
         'Kami menerima permintaan untuk mengatur ulang kata sandi akun Rumah Pilah Anda. Gunakan kode di bawah ini untuk melanjutkan.'
@@ -302,7 +302,7 @@ export function passwordResetEmail(otp: string): MailContent {
       code: {
         value: otp,
         caption: 'Kode reset kata sandi',
-        expiryNote: 'Kode berlaku selama 10 menit sejak email ini dikirim.'
+        expiryNote: `Kode berlaku selama ${ttlMinutes} menit sejak email ini dikirim dan hanya dapat digunakan satu kali.`
       },
       notice: {
         tone: 'warning',
@@ -317,7 +317,7 @@ export function passwordResetEmail(otp: string): MailContent {
       '',
       `Kode reset kata sandi: ${otp}`,
       '',
-      'Kode berlaku selama 10 menit sejak email ini dikirim.',
+      `Kode berlaku selama ${ttlMinutes} menit sejak email ini dikirim dan hanya dapat digunakan satu kali.`,
       '',
       'Jika Anda tidak merasa meminta ini, abaikan email ini dan kata sandi Anda akan tetap aman.'
     ])
@@ -330,7 +330,9 @@ export function passwordChangedEmail(): MailContent {
     html: renderLayout({
       preheader: 'Kata sandi akun Rumah Pilah Anda baru saja diperbarui.',
       heading: 'Kata sandi Anda berhasil diubah',
-      intro: ['Kata sandi akun Rumah Pilah Anda baru saja diperbarui. Anda kini dapat masuk menggunakan kata sandi yang baru.'],
+      intro: [
+        'Kata sandi akun Rumah Pilah Anda baru saja diperbarui. Demi keamanan, semua sesi masuk sebelumnya di perangkat lain telah keluar otomatis. Anda kini dapat masuk menggunakan kata sandi yang baru.'
+      ],
       notice: {
         tone: 'danger',
         title: 'Bukan Anda yang melakukannya?',
@@ -341,7 +343,7 @@ export function passwordChangedEmail(): MailContent {
     text: renderText([
       'Kata sandi Anda berhasil diubah.',
       '',
-      'Kata sandi akun Rumah Pilah Anda baru saja diperbarui. Anda kini dapat masuk menggunakan kata sandi yang baru.',
+      'Kata sandi akun Rumah Pilah Anda baru saja diperbarui. Demi keamanan, semua sesi masuk sebelumnya di perangkat lain telah keluar otomatis. Anda kini dapat masuk menggunakan kata sandi yang baru.',
       '',
       `Jika bukan Anda yang melakukannya, segera hubungi petugas komunitas Anda atau kirim email ke ${SUPPORT_EMAIL} agar akun Anda dapat kami amankan.`
     ])

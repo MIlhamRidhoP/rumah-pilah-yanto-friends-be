@@ -18,26 +18,41 @@ export class MailService {
   private readonly logo: Buffer | null;
 
   constructor(config: ConfigService) {
-    const smtpHost = config.get<string>('SMTP_HOST');
-    const smtpUser = config.get<string>('SMTP_USER');
-    const smtpPassword = config.get<string>('SMTP_PASSWORD');
-    if (smtpHost && smtpUser && smtpPassword) {
-      const smtpPort = config.get<number>('SMTP_PORT') ?? 465;
-      this.transporter = createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpPort === 465,
-        auth: { user: smtpUser, pass: smtpPassword }
-      });
+    const isProduction = config.get<string>('NODE_ENV') === 'production';
+    const smtpHost = config.get<string>('SMTP_HOST')?.trim();
+    const smtpUser = config.get<string>('SMTP_USER')?.trim();
+    const smtpPassword = config.get<string>('SMTP_PASSWORD')?.trim();
+    const hasAuth = Boolean(smtpUser && smtpPassword);
+    const hasPartialAuth = Boolean(smtpUser) !== Boolean(smtpPassword);
+
+    if (smtpHost) {
+      if (hasPartialAuth) {
+        this.logger.error('Konfigurasi SMTP tidak lengkap: SMTP_USER dan SMTP_PASSWORD harus diisi keduanya atau dikosongkan keduanya.');
+        this.transporter = null;
+      } else if (!hasAuth && isProduction) {
+        this.logger.error('SMTP tanpa autentikasi ditolak di production: isi SMTP_USER dan SMTP_PASSWORD.');
+        this.transporter = null;
+      } else {
+        const rawPort = config.get<number | string>('SMTP_PORT');
+        const smtpPort = Number(rawPort) || 465;
+        const smtpSecureRaw = config.get<string>('SMTP_SECURE')?.trim();
+        const secure = smtpSecureRaw === 'true' ? true : smtpSecureRaw === 'false' ? false : smtpPort === 465;
+        this.transporter = createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure,
+          ...(hasAuth ? { auth: { user: smtpUser, pass: smtpPassword } } : {})
+        });
+      }
     } else {
       this.transporter = null;
     }
 
-    const apiKey = config.get<string>('RESEND_API_KEY');
+    const apiKey = config.get<string>('RESEND_API_KEY')?.trim();
     this.resend = !this.transporter && apiKey ? new Resend(apiKey) : null;
     this.from = config.get<string>('MAIL_FROM') ?? 'Rumah Pilah <onboarding@resend.dev>';
     this.logo = this.loadLogo();
-    if (!this.isConfigured && config.get<string>('NODE_ENV') === 'production') {
+    if (!this.isConfigured && isProduction) {
       // Production tanpa SMTP/Resend: OTP tetap acak (lihat AuthService.buatOtp) tetapi tidak terkirim, jadi daftar dan lupa sandi tidak bisa dipakai.
       this.logger.error('Email belum dikonfigurasi di production: isi SMTP_* atau RESEND_API_KEY dan MAIL_FROM agar OTP terkirim.');
     }
@@ -47,12 +62,12 @@ export class MailService {
     return this.transporter !== null || this.resend !== null;
   }
 
-  async sendOtpEmail(to: string, otp: string): Promise<void> {
-    await this.send(to, passwordResetEmail(otp));
+  async sendOtpEmail(to: string, otp: string, ttlMinutes = 10): Promise<void> {
+    await this.send(to, passwordResetEmail(otp, ttlMinutes));
   }
 
-  async sendVerificationEmail(to: string, otp: string): Promise<void> {
-    await this.send(to, verificationEmail(otp));
+  async sendVerificationEmail(to: string, otp: string, ttlMinutes = 10): Promise<void> {
+    await this.send(to, verificationEmail(otp, ttlMinutes));
   }
 
   async sendPasswordChangedEmail(to: string): Promise<void> {

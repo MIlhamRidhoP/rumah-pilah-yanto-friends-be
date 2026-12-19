@@ -8,10 +8,11 @@ import {
   countedKomunitas,
   WIB_OFFSET_MS,
   countedDepositWhere,
+  countedLinelessDepositWhere,
   countedWeightLineWhere,
   depositDate,
   type DateRange,
-  linesWeightKg,
+  effectiveWeightKg,
   round2,
   startOfMonthWib
 } from '../common/report-metrics';
@@ -150,30 +151,35 @@ export class ReportsService {
 
     // C11/UD24: definisi yang sama dengan Dashboard (src/common/report-metrics.ts): setoran menunggu + terverifikasi dari komunitas
     // yang dihitung, menurut tanggal timbang; berat dari baris KG OUTPUT; anggota = orang unik berkeanggotaan Anggota aktif.
-    const [weightAgg, transactionCount, pointsAgg, activeKomunitas, anggotaUsers, cashPaidAgg, unpaid] = await Promise.all([
-      this.prisma.wasteTransactionLine.aggregate({ where: countedWeightLineWhere(range, region, komunitasId), _sum: { qty: true } }),
-      this.prisma.wasteTransaction.count({ where: countedDepositWhere(range, region, komunitasId) }),
-      this.prisma.pointsLedgerEntry.aggregate({
-        where: { createdAt: { gte: from, lte: to }, type: 'EARN', membership: { komunitas: counted } },
-        _sum: { points: true }
-      }),
-      this.prisma.komunitas.count({ where: counted }),
-      this.prisma.komunitasMembership.findMany({
-        where: countedAnggotaMembership(region, komunitasId),
-        select: { userId: true },
-        distinct: ['userId']
-      }),
-      // Rupiah handed over: the amount frozen when a verifier marked it paid.
-      this.prisma.wasteTransaction.aggregate({
-        where: { ...countedDepositWhere(range, region, komunitasId), status: 'VERIFIED', cashPaidAt: { not: null } },
-        _sum: { cashPaidAmount: true }
-      }),
-      // Verified but not yet paid: owed at the deposit's value at catalog prices.
-      this.prisma.wasteTransaction.findMany({
-        where: { ...countedDepositWhere(range, region, komunitasId), status: 'VERIFIED', cashPaidAt: null },
-        select: { totalValue: true, pointsLedger: { where: { type: 'EARN' }, select: { points: true } } }
-      })
-    ]);
+    const [weightAgg, linelessWeightAgg, transactionCount, pointsAgg, activeKomunitas, anggotaUsers, cashPaidAgg, unpaid] =
+      await Promise.all([
+        this.prisma.wasteTransactionLine.aggregate({ where: countedWeightLineWhere(range, region, komunitasId), _sum: { qty: true } }),
+        this.prisma.wasteTransaction.aggregate({
+          where: countedLinelessDepositWhere(range, region, komunitasId),
+          _sum: { totalWeightKg: true }
+        }),
+        this.prisma.wasteTransaction.count({ where: countedDepositWhere(range, region, komunitasId) }),
+        this.prisma.pointsLedgerEntry.aggregate({
+          where: { createdAt: { gte: from, lte: to }, type: 'EARN', membership: { komunitas: counted } },
+          _sum: { points: true }
+        }),
+        this.prisma.komunitas.count({ where: counted }),
+        this.prisma.komunitasMembership.findMany({
+          where: countedAnggotaMembership(region, komunitasId),
+          select: { userId: true },
+          distinct: ['userId']
+        }),
+        // Rupiah handed over: the amount frozen when a verifier marked it paid.
+        this.prisma.wasteTransaction.aggregate({
+          where: { ...countedDepositWhere(range, region, komunitasId), status: 'VERIFIED', cashPaidAt: { not: null } },
+          _sum: { cashPaidAmount: true }
+        }),
+        // Verified but not yet paid: owed at the deposit's value at catalog prices.
+        this.prisma.wasteTransaction.findMany({
+          where: { ...countedDepositWhere(range, region, komunitasId), status: 'VERIFIED', cashPaidAt: null },
+          select: { totalValue: true, pointsLedger: { where: { type: 'EARN' }, select: { points: true } } }
+        })
+      ]);
     const totalAnggota = anggotaUsers.length;
 
     let totalCashPending = 0;
@@ -184,7 +190,7 @@ export class ReportsService {
     totalCashPending = round2(totalCashPending);
 
     return {
-      totalWeightKg: round2(toNumber(weightAgg._sum.qty)),
+      totalWeightKg: round2(toNumber(weightAgg._sum.qty) + toNumber(linelessWeightAgg._sum.totalWeightKg)),
       totalTransactions: transactionCount,
       totalPointsAwarded: pointsAgg._sum.points ?? 0,
       totalCashPaid: toNumber(cashPaidAgg._sum.cashPaidAmount),
@@ -221,10 +227,14 @@ export class ReportsService {
     const { from, to } = range;
     const joinedAt = { gte: from, ...(to ? { lte: to } : {}) };
 
-    const [lines, memberships] = await Promise.all([
+    const [lines, lineless, memberships] = await Promise.all([
       this.prisma.wasteTransactionLine.findMany({
         where: countedWeightLineWhere({ from, to }, region, komunitasId),
         select: { qty: true, transaction: { select: { weighedAt: true, createdAt: true } } }
+      }),
+      this.prisma.wasteTransaction.findMany({
+        where: countedLinelessDepositWhere({ from, to }, region, komunitasId),
+        select: { totalWeightKg: true, weighedAt: true, createdAt: true }
       }),
       this.prisma.komunitasMembership.findMany({
         where: {
@@ -256,6 +266,12 @@ export class ReportsService {
       bucket.totalWeightKg += toNumber(line.qty);
       buckets.set(key, bucket);
     }
+    for (const tx of lineless) {
+      const key = periodKey(depositDate(tx), granularity);
+      const bucket = buckets.get(key) ?? { totalWeightKg: 0, memberCount: 0, pointsAwarded: 0 };
+      bucket.totalWeightKg += toNumber(tx.totalWeightKg);
+      buckets.set(key, bucket);
+    }
     for (const m of memberships) {
       const key = periodKey(m.joinedAt, granularity);
       const bucket = buckets.get(key) ?? { totalWeightKg: 0, memberCount: 0, pointsAwarded: 0 };
@@ -281,6 +297,7 @@ export class ReportsService {
     const transactions = await this.prisma.wasteTransaction.findMany({
       where: countedDepositWhere(toRange(dateFrom, dateTo), region),
       select: {
+        totalWeightKg: true,
         totalValue: true,
         komunitas: { select: { kecamatan: true } },
         lines: { select: { qty: true, uom: true, direction: true } }
@@ -290,7 +307,7 @@ export class ReportsService {
     const byRegion = new Map<string, { totalWeightKg: number; totalValue: number }>();
     for (const tx of transactions) {
       const bucket = byRegion.get(tx.komunitas.kecamatan) ?? { totalWeightKg: 0, totalValue: 0 };
-      bucket.totalWeightKg += linesWeightKg(tx.lines);
+      bucket.totalWeightKg += effectiveWeightKg(tx);
       bucket.totalValue += toNumber(tx.totalValue);
       byRegion.set(tx.komunitas.kecamatan, bucket);
     }
@@ -349,23 +366,30 @@ export class ReportsService {
     // Grouped by line-level wasteType (not the transaction's primary type) so a mixed
     // self-report (e.g. Plastik + Organik in one transaction) counts toward both, not just
     // whichever type contributed the most value. UD24/C16: KG OUTPUT lines of counted deposits within the period.
-    const grouped = await this.prisma.wasteTransactionLine.groupBy({
-      by: ['wasteType'],
-      where: countedWeightLineWhere(range, region, komunitasId),
-      _sum: { qty: true }
-    });
-
-    const total = grouped.reduce((sum, g) => sum + toNumber(g._sum.qty), 0);
-
-    return grouped
-      .map((g) => {
-        const weight = toNumber(g._sum.qty);
-        return {
-          wasteType: g.wasteType,
-          totalWeightKg: round2(weight),
-          percentage: total > 0 ? Math.round((weight / total) * 1000) / 10 : 0
-        };
+    const [grouped, groupedLineless] = await Promise.all([
+      this.prisma.wasteTransactionLine.groupBy({
+        by: ['wasteType'],
+        where: countedWeightLineWhere(range, region, komunitasId),
+        _sum: { qty: true }
+      }),
+      this.prisma.wasteTransaction.groupBy({
+        by: ['wasteType'],
+        where: countedLinelessDepositWhere(range, region, komunitasId),
+        _sum: { totalWeightKg: true }
       })
+    ]);
+
+    const byType = new Map<string, number>();
+    for (const g of grouped) byType.set(g.wasteType, (byType.get(g.wasteType) ?? 0) + toNumber(g._sum.qty));
+    for (const g of groupedLineless) byType.set(g.wasteType, (byType.get(g.wasteType) ?? 0) + toNumber(g._sum.totalWeightKg));
+    const total = Array.from(byType.values()).reduce((sum, w) => sum + w, 0);
+
+    return Array.from(byType.entries())
+      .map(([wasteType, weight]) => ({
+        wasteType,
+        totalWeightKg: round2(weight),
+        percentage: total > 0 ? Math.round((weight / total) * 1000) / 10 : 0
+      }))
       .sort((a, b) => b.totalWeightKg - a.totalWeightKg);
   }
 
@@ -374,10 +398,14 @@ export class ReportsService {
   /** Metrik per komunitas untuk satu rentang (dipakai bersama periode sekarang dan sebelumnya). */
   private async komunitasMetrics(range: DateRange, region: string | null, komunitasId?: string) {
     const counted = countedKomunitas(region, komunitasId);
-    const [lines, deposits, points, unpaid] = await Promise.all([
+    const [lines, lineless, deposits, points, unpaid] = await Promise.all([
       this.prisma.wasteTransactionLine.findMany({
         where: countedWeightLineWhere(range, region, komunitasId),
         select: { qty: true, transaction: { select: { komunitasId: true } } }
+      }),
+      this.prisma.wasteTransaction.findMany({
+        where: countedLinelessDepositWhere(range, region, komunitasId),
+        select: { komunitasId: true, totalWeightKg: true }
       }),
       this.prisma.wasteTransaction.findMany({
         where: countedDepositWhere(range, region, komunitasId),
@@ -407,6 +435,7 @@ export class ReportsService {
       return m;
     };
     for (const l of lines) get(l.transaction.komunitasId).beratKg += toNumber(l.qty);
+    for (const t of lineless) get(t.komunitasId).beratKg += toNumber(t.totalWeightKg);
     for (const d of deposits) {
       const m = get(d.komunitasId);
       m.setoran++;

@@ -64,6 +64,15 @@ export function countedWeightLineWhere(
   return { direction: 'OUTPUT', uom: 'KG', transaction: countedDepositWhere(range, regionScope, komunitasId) };
 }
 
+/** Setoran yang dihitung tetapi tidak punya baris rincian sama sekali (data lama/seed), sehingga beratnya jatuh ke `totalWeightKg`. */
+export function countedLinelessDepositWhere(
+  range: DateRange = {},
+  regionScope?: string | null,
+  komunitasId?: string | null
+): Prisma.WasteTransactionWhereInput {
+  return { ...countedDepositWhere(range, regionScope, komunitasId), lines: { none: {} } };
+}
+
 /** Tanggal setoran yang dipakai semua agregat: tanggal timbang, cadangan tanggal catat. */
 export function depositDate(tx: { weighedAt: Date | null; createdAt: Date }): Date {
   return tx.weighedAt ?? tx.createdAt;
@@ -72,6 +81,11 @@ export function depositDate(tx: { weighedAt: Date | null; createdAt: Date }): Da
 /** Berat setoran menurut barisnya (OUTPUT, KG). */
 export function linesWeightKg(lines: { qty: unknown; uom: string; direction: string }[]): number {
   return lines.reduce((sum, l) => (l.direction === 'OUTPUT' && l.uom === 'KG' ? sum + Number(l.qty) : sum), 0);
+}
+
+/** Berat efektif setoran: jumlah baris OUTPUT+KG bila punya baris rincian; bila tanpa baris sama sekali, pakai `totalWeightKg`. */
+export function effectiveWeightKg(tx: { totalWeightKg?: unknown; lines: { qty: unknown; uom: string; direction: string }[] }): number {
+  return tx.lines.length > 0 ? linesWeightKg(tx.lines) : Number(tx.totalWeightKg ?? 0);
 }
 
 /** Filter keanggotaan Anggota aktif di komunitas yang dihitung. */

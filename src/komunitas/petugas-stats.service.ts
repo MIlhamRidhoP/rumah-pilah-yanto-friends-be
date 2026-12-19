@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { AuthUser } from '@green-community/types';
-import { depositDate, depositDateWhere, linesWeightKg } from '../common/report-metrics';
+import { depositDate, depositDateWhere, effectiveWeightKg } from '../common/report-metrics';
 import { PrismaService } from '../prisma/prisma.service';
 import { WeighSessionsService } from './weigh-sessions.service';
 
@@ -75,6 +75,7 @@ export class PetugasStatsService {
               status: true,
               weighedAt: true,
               createdAt: true,
+              totalWeightKg: true,
               metadata: true,
               lines: { select: { qty: true, uom: true, direction: true } }
             }
@@ -89,7 +90,7 @@ export class PetugasStatsService {
     const menunggu = newBucket();
 
     for (const tx of rows) {
-      const kg = linesWeightKg(tx.lines);
+      const kg = effectiveWeightKg(tx);
       const day = perDayMap.get(wibDateKey(depositDate(tx)));
       if (!day) continue;
       addTo(day, kg);
