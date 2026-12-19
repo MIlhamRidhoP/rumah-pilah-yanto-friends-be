@@ -647,7 +647,7 @@ export class AuthService {
       throw new UnauthorizedException('Akun tidak ditemukan');
     }
     if (!verifyPassword(dto.currentPassword, user.passwordHash)) {
-      throw new UnauthorizedException('Kata sandi saat ini salah');
+      throw coded(UnauthorizedException, 'Kata sandi saat ini salah', AUTH_ERROR_CODE.INVALID_CREDENTIALS);
     }
     if (dto.newPassword === dto.currentPassword) {
       throw new BadRequestException('Kata sandi baru harus berbeda dari kata sandi saat ini');
@@ -693,7 +693,7 @@ export class AuthService {
       throw new UnauthorizedException('Akun tidak ditemukan');
     }
     if (!verifyPassword(dto.password, user.passwordHash)) {
-      throw new UnauthorizedException('Kata sandi salah');
+      throw coded(UnauthorizedException, 'Kata sandi salah', AUTH_ERROR_CODE.INVALID_CREDENTIALS);
     }
 
     // A komunitas must never be left without an active pengurus/petugas — mirrors the

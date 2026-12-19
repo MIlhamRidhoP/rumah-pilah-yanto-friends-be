@@ -113,4 +113,11 @@ describe('UX10: 2FA dan kode pemulihan', () => {
     await assert.rejects(mfa.verifyChallenge(u.id, wrongCode(secret)), /dikunci 15 menit/);
     await assert.rejects(mfa.verifyChallenge(u.id, generateTotpToken(secret)), /Terlalu banyak percobaan/);
   });
+
+  it('kode_pemulihan_dipakai_bersamaan_hanya_satu_yang_berhasil', async () => {
+    const { u, recoveryCodes } = await userWithMfa();
+    const hasil = await Promise.allSettled([1, 2, 3, 4].map(() => mfa.verifyChallenge(u.id, recoveryCodes[0])));
+    assert.equal(hasil.filter((h) => h.status === 'fulfilled').length, 1);
+    assert.equal((await mfa.getStatus(u.id)).recoveryCodesRemaining, recoveryCodes.length - 1);
+  });
 });

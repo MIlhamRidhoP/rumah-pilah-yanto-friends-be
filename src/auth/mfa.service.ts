@@ -258,8 +258,12 @@ export class MfaService {
     const candidates = await this.prisma.mfaRecoveryCode.findMany({ where: { userId, usedAt: null } });
     for (const candidate of candidates) {
       if (verifyRecoveryCode(code, candidate.codeHash)) {
-        await this.prisma.mfaRecoveryCode.update({ where: { id: candidate.id }, data: { usedAt: new Date() } });
-        return true;
+        // Syarat usedAt null ikut di UPDATE: dua login bersamaan dengan kode yang sama, hanya satu yang berhasil.
+        const { count } = await this.prisma.mfaRecoveryCode.updateMany({
+          where: { id: candidate.id, usedAt: null },
+          data: { usedAt: new Date() }
+        });
+        return count === 1;
       }
     }
     return false;
