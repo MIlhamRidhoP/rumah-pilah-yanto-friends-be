@@ -41,6 +41,16 @@ export class FtpStorageProvider implements StorageProvider {
     return { url: `${this.publicBaseUrl}/${key}`, key };
   }
 
+  async delete(key: string): Promise<void> {
+    const client = new Client(15000);
+    try {
+      await client.access({ host: this.host, port: this.port, user: this.user, password: this.password, secure: false });
+      await client.remove(key, true);
+    } finally {
+      client.close();
+    }
+  }
+
   private async uploadOnce(buffer: Buffer, folder: string, filename: string): Promise<void> {
     const client = new Client(15000);
     try {

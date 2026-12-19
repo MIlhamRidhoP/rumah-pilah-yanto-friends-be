@@ -35,6 +35,8 @@ import { UpdateEventDto } from './dto/update-event.dto';
 
 const PRISMA_UNIQUE_CONSTRAINT_ERROR = 'P2002';
 
+const MSG_EVENT_BELUM_MULAI = 'Event belum dimulai. Kehadiran dan poin baru bisa diproses setelah waktu mulai.';
+
 @Injectable()
 export class EventsService {
   private readonly logger = new Logger(EventsService.name);
@@ -743,7 +745,7 @@ export class EventsService {
     const participant = await this.prisma.eventParticipant.findFirst({
       where: { id: participantId, eventId },
       include: {
-        event: { select: { id: true, pointsAwardedAt: true, cancelledAt: true } },
+        event: { select: { id: true, pointsAwardedAt: true, cancelledAt: true, startsAt: true } },
         membership: { select: { komunitasId: true } }
       }
     });
@@ -763,6 +765,10 @@ export class EventsService {
     const isPengurusOfMember = user.memberships.some((m) => m.komunitasId === participant.membership.komunitasId && m.role === 'PENGURUS');
     if (!isAdmin && !isPengurusOfMember) {
       throw new ForbiddenException('Hanya petugas komunitas peserta atau admin yang dapat menandai pemenuhan syarat');
+    }
+    // Keputusan pemilik 17 Des (10a, L7): kehadiran hanya bisa dicentang setelah event dimulai.
+    if (qualified && participant.event.startsAt.getTime() > Date.now()) {
+      throw new BadRequestException(MSG_EVENT_BELUM_MULAI);
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -895,6 +901,8 @@ export class EventsService {
     await this.assertCanAward(event, actorId, user);
     const gate = await this.adminGate(user, event, rawReason);
     if (event.cancelledAt) throw new BadRequestException('Event ini dibatalkan; poin tidak dapat dibagikan');
+    // Keputusan pemilik 17 Des (10a, L7): poin hanya dibagikan setelah event dimulai.
+    if (event.startsAt.getTime() > Date.now()) throw new BadRequestException(MSG_EVENT_BELUM_MULAI);
 
     // Keputusan tim No. 37: poin event hanya diberikan kepada peserta yang dicentang memenuhi syarat.
     const qualifiedParticipants = event.participants.filter((p) => p.qualifiedAt !== null);

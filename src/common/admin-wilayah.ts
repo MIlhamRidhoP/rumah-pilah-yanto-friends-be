@@ -1,7 +1,8 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@green-community/database';
 import type { PrismaService } from '../prisma/prisma.service';
 import { assertRegionalAdminHasScope, getAdminScope } from './super-admin';
+import { ilikeEquals } from './teks-like';
 
 /**
  * Pembantu pagar Admin Wilayah (keputusan pemilik butir 8), melengkapi `src/common/super-admin.ts` tanpa mengubah aturan pencocokannya.
@@ -21,7 +22,7 @@ export async function assertNotAdminWilayah(prisma: PrismaService, userId: strin
 
 /** Filter Prisma untuk komunitas sewilayah (kecamatan sama, tanpa membedakan huruf besar/kecil). */
 export function komunitasInRegion(regionScope: string): Prisma.KomunitasWhereInput {
-  return { kecamatan: { equals: regionScope, mode: 'insensitive' } };
+  return { kecamatan: ilikeEquals(regionScope) };
 }
 
 /** Id komunitas sewilayah. */
@@ -37,4 +38,14 @@ export async function regionScopeForActor(prisma: PrismaService, actorId?: strin
   if (scope.isSuperAdmin) return null;
   assertRegionalAdminHasScope(scope);
   return scope.regionScope;
+}
+
+/**
+ * Ekspor/laporan yang mencatat jejak audit (kolom `komunitasId` berkunci asing): komunitas dari query WAJIB ada SEBELUM apa pun ditulis.
+ * Tidak ada -> 404 jelas (bukan galat FK P2003 yang dibelokkan jadi 400). Panggil SESUDAH pagar wilayah/peran (403 lebih dulu).
+ */
+export async function assertKomunitasAdaUntukJejak(prisma: PrismaService, komunitasId: string | null | undefined): Promise<void> {
+  if (!komunitasId) return;
+  const k = await prisma.komunitas.findUnique({ where: { id: komunitasId }, select: { id: true } });
+  if (!k) throw new NotFoundException('Komunitas tidak ditemukan');
 }

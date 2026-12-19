@@ -203,7 +203,7 @@ describe('UZ09/UL08: penarikan tabungan memberi tanda terima ke anggota', () => 
 
     const requestId = randomUUID();
     const input = { amount: 4000, requestId, note: 'CATATAN-PRIBADI 0812' };
-    await savings.withdraw(s.petugasAuth, s.anggota.id, input);
+    await savings.withdraw(s.pengurusAuth, s.anggota.id, input);
     await flush();
     const msgs = sentTo(s.anggotaUser.id);
     assert.equal(msgs.length, 1);
@@ -212,7 +212,7 @@ describe('UZ09/UL08: penarikan tabungan memberi tanda terima ke anggota', () => 
     assert.match(msgs[0].body, /Rp 11\.000/, 'saldo sesudah penarikan');
     assert.ok(!msgs[0].body.includes('CATATAN-PRIBADI'), 'catatan bebas tidak masuk teks');
 
-    await savings.withdraw(s.petugasAuth, s.anggota.id, input);
+    await savings.withdraw(s.pengurusAuth, s.anggota.id, input);
     await flush();
     assert.equal(sentTo(s.anggotaUser.id).length, 1, 'permintaan ulang (replay) tidak mengirim notifikasi lagi');
   });
@@ -268,6 +268,8 @@ describe('UI09: event memberi tahu peserta', () => {
     assert.ok(sentTo(user.id)[0].body.includes('Kerja Bakti Uji'));
 
     const adminAuth = { ...authUser(user.id, []), globalRole: 'SUPER_ADMIN' } as never;
+    // L7 (audit 17 Des): kehadiran baru bisa dicentang setelah event mulai.
+    await prisma.event.update({ where: { id: e.id }, data: { startsAt: new Date(Date.now() - 60_000) } });
     await service.setParticipantQualification(e.id, p.id, true, adminAuth);
     await service.awardPoints(e.id);
     await flush();

@@ -34,9 +34,11 @@ import {
   MSG_SUDAH_DISELESAIKAN
 } from './koreksi-pesan';
 import { isSelfReportEnabledForKomunitas, SELF_REPORT_DISABLED_MESSAGE } from './self-report.flag';
+import { membershipsUntukBaca } from '../common/membership-baca';
 import { bolehVerifikasi, hitungPemisahanTugas, labelVerifikasiOleh } from './pemisahan-tugas';
 import { wasteTypeText } from './waste-type-label';
 import { extraFilters } from './waste-transactions-ringkasan.service';
+import { ilikeContains, ilikeEquals } from '../common/teks-like';
 
 /** Selisih jam perangkat yang masih dianggap "sekarang" saat memeriksa tanggal timbang. */
 const WEIGHED_AT_FUTURE_TOLERANCE_MS = 10 * 60 * 1000;
@@ -58,6 +60,8 @@ export type CorrectionPreview = {
   pointsBalance: PreviewPointsBalance;
   wouldBeRejected: PreviewRejection | null;
   rewardDisplay: RewardDisplay | null;
+  /** True bila koreksi sama persis dengan isi setoran saat ini (berat, baris, jenis, tanggal timbang, catatan). */
+  tanpaPerubahan: boolean;
 };
 export type DeletePreview = {
   status: string;
@@ -131,6 +135,10 @@ const TRANSACTION_INCLUDE = {
 
 /** Admin A3-D3: jendela koreksi setoran oleh Admin global (hari). */
 export const ADMIN_CORRECTION_WINDOW_DAYS = 365;
+
+/** B-3: batas keras berat per setoran (kg) dan toleransi selisih total klien vs jumlah baris (kg). */
+export const BATAS_BERAT_SETORAN_KG = 5000;
+const TOLERANSI_BERAT_KG = 0.01;
 
 @Injectable()
 export class WasteTransactionsService {
@@ -241,6 +249,35 @@ export class WasteTransactionsService {
   private weightKgOf(lines: { qty: number; uom: string; direction?: string }[]): number {
     const sum = lines.reduce((s, l) => ((l.direction ?? 'OUTPUT') === 'OUTPUT' && l.uom === 'KG' ? s + l.qty : s), 0);
     return Math.round(sum * 100) / 100;
+  }
+
+  /**
+   * B-3: berat setoran. Jumlah qty baris OUTPUT bersatuan KG harus sama dengan `totalWeightKg` kiriman klien (toleransi 0,01 kg), tidak
+   * boleh 0 (tidak ada setoran kosong, dan tanpa bonus keaktifan), dan maksimal BATAS_BERAT_SETORAN_KG per setoran. Berlaku untuk catat
+   * langsung, sesi kertas (sumber KERTAS), lapor mandiri (buat dan ubah), dan koreksi.
+   */
+  private assertBeratSetoran(lines: { qty: number; uom: string; direction?: string }[], clientKg?: number): void {
+    // Berat yang disimpan tetap hanya OUTPUT bersatuan KG.
+    // Klien boleh mengirim jumlah semua baris atau hanya berat KG-nya; keduanya diterima, selain itu 400.
+    const jumlahBaris = Math.round(lines.reduce((sum, l) => sum + l.qty, 0) * 100) / 100;
+    const jumlahKg = this.weightKgOf(lines);
+    if (
+      clientKg !== undefined &&
+      Math.abs(clientKg - jumlahBaris) > TOLERANSI_BERAT_KG + 1e-9 &&
+      Math.abs(clientKg - jumlahKg) > TOLERANSI_BERAT_KG + 1e-9
+    ) {
+      throw new BadRequestException(
+        `Total berat (${clientKg} kg) tidak sama dengan jumlah berat semua baris (${jumlahBaris} kg). Periksa kembali timbangan.`
+      );
+    }
+    this.assertBatasBerat(this.weightKgOf(lines));
+  }
+
+  private assertBatasBerat(kg: number): void {
+    if (!(kg > 0)) throw new BadRequestException('Total berat setoran harus lebih dari 0 kg');
+    if (kg > BATAS_BERAT_SETORAN_KG) {
+      throw new BadRequestException(`Berat setoran maksimal ${BATAS_BERAT_SETORAN_KG.toLocaleString('id-ID')} kg per setoran`);
+    }
   }
 
   /**
@@ -536,6 +573,7 @@ export class WasteTransactionsService {
       ...dto,
       lines: await this.priceLinesAt(dto.lines, weighedAt, dto.komunitasId)
     });
+    this.assertBeratSetoran(resolvedLines, dto.totalWeightKg);
     const outputLines = resolvedLines.filter((line) => (line.direction ?? 'OUTPUT') === 'OUTPUT');
     const totalValue = outputLines.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
 
@@ -733,6 +771,7 @@ export class WasteTransactionsService {
       ...dto,
       lines: await this.priceLinesAt(dto.lines, new Date(), dto.komunitasId)
     });
+    this.assertBeratSetoran(resolvedLines, dto.totalWeightKg);
     const outputLines = resolvedLines.filter((line) => (line.direction ?? 'OUTPUT') === 'OUTPUT');
     const totalValue = outputLines.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
 
@@ -800,6 +839,7 @@ export class WasteTransactionsService {
     const { lines: resolvedLines, primaryWasteType } = this.resolveLines({
       lines: await this.priceLinesAt(dto.lines, transaction.weighedAt ?? transaction.createdAt, transaction.komunitasId)
     });
+    this.assertBeratSetoran(resolvedLines, dto.totalWeightKg);
     const outputLines = resolvedLines.filter((line) => (line.direction ?? 'OUTPUT') === 'OUTPUT');
     const totalValue = outputLines.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
 
@@ -1024,6 +1064,8 @@ export class WasteTransactionsService {
 
     // Koreksi identik (UG01): tidak ada perubahan, tidak ada notifikasi; poin = EARN yang sudah tercatat.
     if (outcome.noop) {
+      // Koreksi tanpa perubahan apa pun ditolak 400 (kecuali persetujuan pengajuan, yang tetap idempoten bila diputuskan bersamaan).
+      if (!opts.approved) throw new BadRequestException('Tidak ada perubahan pada koreksi ini. Ubah berat atau baris dulu.');
       const summary = await this.pricedSummary(updated);
       return { ...summary, pointsAwarded: wasVerified ? summary.pointsAwarded : 0, lines: updated.lines };
     }
@@ -1177,6 +1219,7 @@ export class WasteTransactionsService {
       });
       resolvedLines = resolved.lines;
       primaryWasteType = resolved.primaryWasteType;
+      this.assertBeratSetoran(resolvedLines, dto.totalWeightKg);
       const outputLines = resolvedLines.filter((line) => (line.direction ?? 'OUTPUT') === 'OUTPUT');
       totalValue = outputLines.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
     }
@@ -1226,6 +1269,7 @@ export class WasteTransactionsService {
       }
     }
 
+    if (simpleLegacy) this.assertBatasBerat(dto.totalWeightKg);
     const totalWeightKg = simpleLegacy ? Math.round(dto.totalWeightKg * 100) / 100 : this.weightKgOf(resolvedLines);
 
     return {
@@ -1401,8 +1445,26 @@ export class WasteTransactionsService {
     user: AuthUser,
     opts: { proposal?: boolean } = {}
   ): Promise<CorrectionPreview> {
-    const { transaction, wasVerified, totalValue, totalWeightKg, ledgerValue, ledgerOnlyIfExisting, komunitasRewardDisplay } =
-      await this.prepareCorrection(id, dto, user, opts);
+    const prep = await this.prepareCorrection(id, dto, user, opts);
+    const { transaction, wasVerified, totalValue, totalWeightKg, ledgerValue, ledgerOnlyIfExisting, komunitasRewardDisplay } = prep;
+    const barisSaatIni = await this.prisma.wasteTransactionLine.findMany({ where: { transactionId: id } });
+    const kunciBaris = (l: {
+      catalogItemId?: string | null;
+      material: string;
+      wasteType: string;
+      direction?: string | null;
+      qty: unknown;
+      uom: string;
+      unitPrice: unknown;
+    }) => [l.catalogItemId ?? '', l.material, l.wasteType, l.direction ?? 'OUTPUT', Number(l.qty), l.uom, Number(l.unitPrice)].join('|');
+    const tanpaPerubahan =
+      barisSaatIni.length === prep.resolvedLines.length &&
+      barisSaatIni.map(kunciBaris).sort().join('\n') === prep.resolvedLines.map(kunciBaris).sort().join('\n') &&
+      (!prep.nextWeighedAt || (transaction.weighedAt ?? transaction.createdAt).getTime() === prep.nextWeighedAt.getTime()) &&
+      transaction.wasteType === prep.primaryWasteType &&
+      Number(transaction.totalWeightKg) === totalWeightKg &&
+      (dto.notes === undefined || dto.notes === transaction.notes) &&
+      dto.metadata === undefined;
     const membershipId = transaction.anggotaMembershipId;
     const savingsEnabled = this.savings.isWriteEnabled();
     const impact = wasVerified && !!membershipId;
@@ -1447,7 +1509,8 @@ export class WasteTransactionsService {
       savings,
       pointsBalance,
       wouldBeRejected: rejected,
-      rewardDisplay: (transaction.rewardDisplay ?? komunitasRewardDisplay ?? null) as RewardDisplay | null
+      rewardDisplay: (transaction.rewardDisplay ?? komunitasRewardDisplay ?? null) as RewardDisplay | null,
+      tanpaPerubahan
     };
   }
 
@@ -1551,7 +1614,7 @@ export class WasteTransactionsService {
 
   async findMany(query: QueryWasteTransactionsDto, user: AuthUser): Promise<PaginatedData<WasteTransactionSummary>> {
     const page = query.page ?? 1;
-    const pageSize = query.pageSize ?? 20;
+    const pageSize = query.pageSize ?? query.limit ?? 20;
 
     const dateFilter: Prisma.WasteTransactionWhereInput =
       query.dateFrom || query.dateTo
@@ -1566,9 +1629,9 @@ export class WasteTransactionsService {
     const searchFilter: Prisma.WasteTransactionWhereInput = query.search
       ? {
           OR: [
-            { petugasMembership: { user: { name: { contains: query.search, mode: 'insensitive' } } } },
-            { anggotaMembership: { user: { name: { contains: query.search, mode: 'insensitive' } } } },
-            { komunitas: { name: { contains: query.search, mode: 'insensitive' } } }
+            { petugasMembership: { user: { name: ilikeContains(query.search) } } },
+            { anggotaMembership: { user: { name: ilikeContains(query.search) } } },
+            { komunitas: { name: ilikeContains(query.search) } }
           ]
         }
       : {};
@@ -1576,13 +1639,14 @@ export class WasteTransactionsService {
     let where: Prisma.WasteTransactionWhereInput;
 
     if (query.komunitasId) {
-      const hasAccess = !!user.globalRole || user.memberships.some((m) => m.komunitasId === query.komunitasId);
+      const bacaMemberships = membershipsUntukBaca(user);
+      const hasAccess = !!user.globalRole || bacaMemberships.some((m) => m.komunitasId === query.komunitasId);
       if (!hasAccess) {
         throw new ForbiddenException('Anda tidak memiliki akses ke komunitas ini');
       }
       await assertAdminRegionForKomunitas(this.prisma, user, query.komunitasId);
 
-      const membershipsHere = user.memberships.filter((m) => m.komunitasId === query.komunitasId);
+      const membershipsHere = bacaMemberships.filter((m) => m.komunitasId === query.komunitasId);
       const isAnggotaOnly = !user.globalRole && membershipsHere.length > 0 && membershipsHere.every((m) => m.role === 'ANGGOTA');
       const ownMembershipId = membershipsHere[0]?.membershipId;
 
@@ -1600,7 +1664,8 @@ export class WasteTransactionsService {
       // No komunitasId: only allowed when looking up one's own deposit history across every
       // komunitas (e.g. after depositing at a komunitas other than home) — a member can deposit
       // at any komunitas, so their history isn't confined to a single komunitasId anymore.
-      const isOwnMembership = !!query.anggotaMembershipId && user.memberships.some((m) => m.membershipId === query.anggotaMembershipId);
+      const isOwnMembership =
+        !!query.anggotaMembershipId && membershipsUntukBaca(user).some((m) => m.membershipId === query.anggotaMembershipId);
       if (!user.globalRole && !isOwnMembership) {
         throw new ForbiddenException('anggotaMembershipId wajib berupa keanggotaan milik sendiri saat komunitasId tidak diisi');
       }
@@ -1609,7 +1674,7 @@ export class WasteTransactionsService {
       const regionScope = await adminRegionScopeFilter(this.prisma, user);
       where = {
         deletedAt: null,
-        ...(regionScope ? { komunitas: { kecamatan: { equals: regionScope, mode: 'insensitive' as const } } } : {}),
+        ...(regionScope ? { komunitas: { kecamatan: ilikeEquals(regionScope) } } : {}),
         ...(query.anggotaMembershipId ? { anggotaMembershipId: query.anggotaMembershipId } : {}),
         ...(query.wasteType ? { lines: { some: { wasteType: query.wasteType, direction: 'OUTPUT' } } } : {}),
         ...(query.status ? { status: query.status } : {}),
@@ -2260,6 +2325,30 @@ export class WasteTransactionsService {
     return copy;
   }
 
+  /**
+   * M3: pratinjau poin satu setoran dengan rumus BE yang sama (`depositPoints`): `round(weightKg * pointsPerKg) + keaktifanPoints`.
+   * Mengembalikan aturan lengkap supaya FE bisa menampilkan rincian; FE sebaiknya memakai `points` dari sini, bukan rumus sendiri.
+   */
+  async previewPoints(rawWeightKg: unknown) {
+    // Query mentah bisa berupa array/objek (?weightKg=1&weightKg=2): tolak 400, jangan 500 di .trim().
+    if (typeof rawWeightKg !== 'string') throw new BadRequestException('weightKg harus angka 0 sampai 100000');
+    const weightKg = Number(rawWeightKg);
+    if (rawWeightKg.trim() === '' || !Number.isFinite(weightKg) || weightKg < 0 || weightKg > 100000) {
+      throw new BadRequestException('weightKg harus angka 0 sampai 100000');
+    }
+    const rules = await this.pointRules.get();
+    return {
+      weightKg,
+      points: depositPoints(weightKg, rules),
+      pointsPerKg: rules.pointsPerKg,
+      keaktifanPoints: rules.keaktifanPoints,
+      beratPoints: Math.round(weightKg * rules.pointsPerKg),
+      rumus: 'round(weightKg * pointsPerKg) + keaktifanPoints',
+      catatan:
+        'Pembulatan Math.round pada berat x poin per kg; bonus keaktifan sekali per setoran (per nasabah); berat = total KG semua baris setoran.'
+    };
+  }
+
   /** True bila setoran dikreditkan atas nama keanggotaan milik user yang sedang bertindak. */
   private async isOwnDeposit(transaction: { anggotaMembershipId: string | null }, user: AuthUser): Promise<boolean> {
     if (!transaction.anggotaMembershipId) return false;
@@ -2527,7 +2616,7 @@ export class WasteTransactionsService {
     if (user.memberships.some((m) => m.komunitasId === transaction.komunitasId && (m.role === 'PETUGAS' || m.role === 'PENGURUS'))) {
       return true;
     }
-    return !!transaction.anggotaMembershipId && user.memberships.some((m) => m.membershipId === transaction.anggotaMembershipId);
+    return !!transaction.anggotaMembershipId && membershipsUntukBaca(user).some((m) => m.membershipId === transaction.anggotaMembershipId);
   }
 
   /** Tanggal timbang dari klien: boleh mundur, tidak boleh di masa depan. Mengembalikan null bila tidak diisi. */

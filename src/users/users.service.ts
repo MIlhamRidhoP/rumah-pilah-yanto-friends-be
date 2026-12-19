@@ -19,6 +19,8 @@ import {
   type ExportTable
 } from '../common/export-file';
 import { assertUserNotLastActiveStaff } from '../komunitas/staf-terakhir';
+import { ulangBilaBentrokUnik } from '../common/retry-unik';
+import { ilikeContains, ilikeEquals } from '../common/teks-like';
 
 const ACCOUNT_RECOVERY_WINDOW_DAYS = 30;
 const ACCOUNT_RECOVERY_WINDOW_MS = ACCOUNT_RECOVERY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
@@ -57,7 +59,7 @@ export class UsersService {
   }
 
   private inRegionWhere(regionScope: string): Prisma.UserWhereInput {
-    return { memberships: { some: { komunitas: { kecamatan: { equals: regionScope, mode: 'insensitive' } } } } };
+    return { memberships: { some: { komunitas: { kecamatan: ilikeEquals(regionScope) } } } };
   }
 
   /** 403 bila pelaku Admin Wilayah dan pengguna target tidak punya keanggotaan di komunitas sewilayah. */
@@ -212,9 +214,7 @@ export class UsersService {
     return {
       // Soft-deleted accounts are anonymised tombstones — never list them in the admin table.
       status: { not: 'DELETED' },
-      ...(query.search
-        ? { OR: [{ name: { contains: query.search, mode: 'insensitive' } }, { email: { contains: query.search, mode: 'insensitive' } }] }
-        : {}),
+      ...(query.search ? { OR: [{ name: ilikeContains(query.search) }, { email: ilikeContains(query.search) }] } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.roleFilter === 'ADMIN' ? { globalRoles: { some: {} } } : {}),
       ...(memberFilter ? { memberships: { some: memberFilter } } : {})
@@ -831,23 +831,25 @@ export class UsersService {
     // No token bump: a granted role is picked up on the target's next request, since
     // JwtStrategy re-reads roles from the DB. Bumping would needlessly log them out.
     // C03 / Keputusan tim No. 23: catat pemberian peran admin ke AuditLog.
-    return this.prisma.$transaction(async (tx) => {
-      const assignment = await tx.globalRoleAssignment.upsert({
-        where: { userId_role: { userId, role } },
-        create: { userId, role, regionScope },
-        update: { regionScope }
-      });
-      await tx.auditLog.create({
-        data: {
-          actorId,
-          action: 'ADMIN_GLOBAL_ROLE_ASSIGNED',
-          entityType: 'User',
-          entityId: userId,
-          diff: { role, regionScope: regionScope ?? null }
-        }
-      });
-      return assignment;
-    });
+    return ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        const assignment = await tx.globalRoleAssignment.upsert({
+          where: { userId_role: { userId, role } },
+          create: { userId, role, regionScope },
+          update: { regionScope }
+        });
+        await tx.auditLog.create({
+          data: {
+            actorId,
+            action: 'ADMIN_GLOBAL_ROLE_ASSIGNED',
+            entityType: 'User',
+            entityId: userId,
+            diff: { role, regionScope: regionScope ?? null }
+          }
+        });
+        return assignment;
+      })
+    );
   }
 
   async revokeGlobalRole(userId: string, role: 'SUPER_ADMIN' | 'REGIONAL_ADMIN', actorId: string) {

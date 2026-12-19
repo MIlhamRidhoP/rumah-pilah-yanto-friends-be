@@ -1,4 +1,5 @@
 import { Type } from 'class-transformer';
+import { QueryTanggalWaktu } from '../../common/query-validasi';
 import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { TransactionStatus, WasteFacility } from '@green-community/database';
 
@@ -28,12 +29,10 @@ export class QueryWasteTransactionsDto {
   @IsString()
   search?: string;
 
-  @IsOptional()
-  @IsString()
+  @QueryTanggalWaktu('dateFrom harus berformat tanggal ISO 8601')
   dateFrom?: string;
 
-  @IsOptional()
-  @IsString()
+  @QueryTanggalWaktu('dateTo harus berformat tanggal ISO 8601')
   dateTo?: string;
 
   /** Admin A3: hanya setoran yang sudah tercatat >= N hari (umur menunggu). Biasanya dipasangkan dengan status=SUBMITTED. */
@@ -61,6 +60,7 @@ export class QueryWasteTransactionsDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100000)
   page?: number;
 
   @IsOptional()
@@ -70,4 +70,12 @@ export class QueryWasteTransactionsDto {
   // Batas wajar 500: pemanggil terbesar saat ini (Home Pengurus) meminta 300.
   @Max(500, { message: 'Ukuran halaman maksimal 500' })
   pageSize?: number;
+
+  /** L19: alias `pageSize` (dipakai klien yang mengirim `limit`); `pageSize` menang bila keduanya ada. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500, { message: 'Ukuran halaman maksimal 500' })
+  limit?: number;
 }

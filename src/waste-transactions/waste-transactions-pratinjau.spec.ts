@@ -80,8 +80,10 @@ async function verified(s: S, svc: typeof on, qty = 2) {
   return d;
 }
 async function withdraw(s: S, amount: number) {
-  const petugas = await prisma.komunitasMembership.findFirstOrThrow({ where: { komunitasId: s.komunitas.id, role: 'PETUGAS' } });
-  const auth = authUser(petugas.userId, [{ membershipId: petugas.id, komunitasId: s.komunitas.id, role: 'PETUGAS' }]);
+  // Keputusan 2a: uang keluar dicatat Pengurus komunitas itu; buat Pengurus uji bila skenario belum punya.
+  let pengurus = await prisma.komunitasMembership.findFirst({ where: { komunitasId: s.komunitas.id, role: 'PENGURUS' } });
+  if (!pengurus) pengurus = await makeMembership(prisma, (await makeUser(prisma)).id, s.komunitas.id, 'PENGURUS');
+  const auth = authUser(pengurus.userId, [{ membershipId: pengurus.id, komunitasId: s.komunitas.id, role: 'PENGURUS' }]);
   await on.savings.withdraw(auth, s.anggota.id, { amount, requestId: `uji-${Math.random()}` });
 }
 async function makeAdmin(role: 'SUPER_ADMIN' | 'REGIONAL_ADMIN', regionScope: string | null) {

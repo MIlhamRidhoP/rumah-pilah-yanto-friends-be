@@ -28,7 +28,7 @@ export async function assertUserNotLastActiveStaff(tx: Prisma.TransactionClient,
       where: { komunitasId, role: 'PENGURUS', status: 'ACTIVE', userId: { not: userId }, user: { status: 'ACTIVE' } }
     });
     if (roles.has('PENGURUS') && otherPengurus === 0) {
-      throw new BadRequestException('Tidak bisa menonaktifkan petugas terakhir. Tambahkan atau aktifkan petugas baru terlebih dahulu.');
+      throw new BadRequestException('Tidak bisa menonaktifkan Pengurus terakhir. Tambahkan atau aktifkan Pengurus baru terlebih dahulu.');
     }
     if (roles.has('PETUGAS')) {
       const otherPetugas = await tx.komunitasMembership.count({

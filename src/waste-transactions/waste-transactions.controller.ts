@@ -5,6 +5,7 @@ import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { KomunitasRoles } from '../common/decorators/komunitas-role.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { KomunitasRoleGuard } from '../common/guards/komunitas-role.guard';
 import { BulkStatusDto } from './dto/bulk-status.dto';
 import { DuplicateCheckDto } from './dto/duplicate-check.dto';
@@ -57,6 +58,8 @@ export class WasteTransactionsController {
 
   // Verifikasi massal: tiap id memakai jalur updateStatus yang sama (hak akses, pagar wilayah, aturan pencatat, 409 nilai katalog),
   // satu transaksi per setoran; hasil sebagian gagal. Hak akses diperiksa per setoran di service. Didaftarkan SEBELUM ':id'.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PETUGAS', 'PENGURUS'], admin: true, pesan: 'Hanya Petugas atau Pengurus komunitas yang dapat memproses setoran' })
   @Post('bulk-status')
   bulkStatus(@Body() dto: BulkStatusDto, @CurrentUser() user: AuthUser) {
     return this.wasteTransactionsService.bulkVerify(dto.ids, user);
@@ -68,6 +71,13 @@ export class WasteTransactionsController {
   @Get()
   findMany(@Query() query: QueryWasteTransactionsDto, @CurrentUser() user: AuthUser) {
     return this.wasteTransactionsService.findMany(query, user);
+  }
+
+  // M3: sumber kebenaran pratinjau poin (aturan platform + hasil hitung BE). Didaftarkan SEBELUM ':id'. Hanya membaca.
+  // `weightKg` = total berat KG satu setoran (satu nasabah); bonus keaktifan dihitung SEKALI per setoran.
+  @Get('points-preview')
+  pointsPreview(@Query('weightKg') weightKg?: string) {
+    return this.wasteTransactionsService.previewPoints(weightKg);
   }
 
   // Ringkasan Admin Setoran (hitungan per status, menunggu lama, per komunitas). Didaftarkan SEBELUM ':id'.
@@ -100,6 +110,8 @@ export class WasteTransactionsController {
   }
 
   // Admin A3 (butir 4): "Ingatkan Petugas" per komunitas atau per setoran; throttle 1x/24 jam. Admin global saja. SEBELUM ':id'.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: [], admin: true, pesan: 'Hanya Admin yang dapat mengingatkan Petugas' })
   @Post('remind')
   remind(@Body() dto: RemindDto, @CurrentUser() user: AuthUser) {
     return this.admin.remind(dto, user);
@@ -125,12 +137,16 @@ export class WasteTransactionsController {
 
   // Staff corrects a deposit's lines/weight/notes: pengurus/petugas/admin while it's still
   // SUBMITTED; pengurus/admin only once VERIFIED (which re-runs the points math). See service.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PETUGAS', 'PENGURUS'], admin: true, pesan: 'Hanya Petugas atau Pengurus komunitas yang dapat mengoreksi setoran' })
   @Patch(':id/correct')
   correct(@Param('id') id: string, @Body() dto: UpdateSelfReportDto, @CurrentUser() user: AuthUser) {
     return this.wasteTransactionsService.correctByStaff(id, dto, user);
   }
 
   // Pratinjau dampak koreksi (HANYA MEMBACA): body sama dengan PATCH :id/correct, hak akses sama. Respons: nilai/poin sebelum-sesudah, saldo, dan wouldBeRejected.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PETUGAS', 'PENGURUS'], admin: true, pesan: 'Hanya Petugas atau Pengurus komunitas yang dapat mengoreksi setoran' })
   @Post(':id/correct/preview')
   previewCorrection(@Param('id') id: string, @Body() dto: UpdateSelfReportDto, @CurrentUser() user: AuthUser) {
     return this.wasteTransactionsService.previewCorrection(id, dto, user);
@@ -150,6 +166,8 @@ export class WasteTransactionsController {
   }
 
   // Pengurus marks the cash share as handed over (or undoes it) — PENGURUS check lives in the service.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PETUGAS', 'PENGURUS'], admin: true, pesan: 'Hanya Petugas atau Pengurus komunitas yang dapat memproses setoran' })
   @Patch(':id/cash-paid')
   setCashPaid(@Param('id') id: string, @Body() dto: UpdateCashPaidDto, @CurrentUser() user: AuthUser) {
     return this.wasteTransactionsService.setCashPaid(id, dto.paid, user);
@@ -157,6 +175,8 @@ export class WasteTransactionsController {
 
   // Same reason as findMany: the komunitas that owns :id is only known after loading
   // the transaction, so the PENGURUS check happens inside the service.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PETUGAS', 'PENGURUS'], admin: true, pesan: 'Hanya Petugas atau Pengurus komunitas yang dapat memproses setoran' })
   @Patch(':id/status')
   updateStatus(@Param('id') id: string, @Body() dto: UpdateWasteTransactionStatusDto, @CurrentUser() user: AuthUser) {
     return this.wasteTransactionsService.updateStatus(id, dto.status, user, dto.reason, dto.keputusanNilai);

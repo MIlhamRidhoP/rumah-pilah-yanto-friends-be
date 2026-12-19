@@ -1,10 +1,10 @@
-import { IsString, MinLength } from 'class-validator';
+import { IsString } from 'class-validator';
+import { SandiBaru } from '../../common/sandi';
 
 export class ResetPasswordDto {
   @IsString()
   resetToken!: string;
 
-  @IsString()
-  @MinLength(6)
+  @SandiBaru()
   newPassword!: string;
 }

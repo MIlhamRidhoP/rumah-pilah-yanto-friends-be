@@ -19,6 +19,7 @@ export class QueryManageRedemptionsDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100000)
   page?: number;
 
   @IsOptional()

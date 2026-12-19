@@ -16,6 +16,7 @@ import { BulkArticleStatusDto, ReorderFaqItemDto } from './dto/bulk-article-stat
 import { SetStatusDto } from './dto/set-status.dto';
 import { UpdateArticleDto } from './dto/update-article.dto';
 import { buildSearchText, contentToPlainText, legacyBodyToContent, sanitizeContent } from './knowledge-blocks';
+import { escapeLike, ilikeContains } from '../common/teks-like';
 
 /** B10 + F3: segmen rute statis di controller knowledge-hub yang tidak boleh dipakai sebagai slug artikel. */
 const RESERVED_SLUGS = new Set(['guide-codes', 'missing-guide-codes']);
@@ -41,10 +42,8 @@ export function searchWords(q: string | undefined): string[] {
     .slice(0, MAX_WORDS);
 }
 
-/** Prisma `contains` tidak meng-escape wildcard LIKE: `%`, `_`, dan `\` dari pengguna harus dicari apa adanya. */
-export function escapeLike(word: string): string {
-  return word.replace(/[\\%_]/g, (c) => `\\${c}`);
-}
+/** Prisma `contains` tidak meng-escape wildcard LIKE: `%`, `_`, dan `\` dari pengguna harus dicari apa adanya. Implementasi di common/teks-like. */
+export { escapeLike };
 
 /** Field yang BOLEH dibaca tamu. Daftar putih eksplisit: field baru di tabel tidak otomatis ikut terkirim. */
 const PUBLIC_SELECT = {
@@ -297,7 +296,7 @@ export class KnowledgeHubService {
         ...(query.tag ? [{ tags: { has: query.tag } }] : []),
         ...(query.kode ? [{ wasteCodes: { some: { code: query.kode } } }] : []),
         ...(raw && words.length === 0 ? [{ id: { in: [] as string[] } }] : []),
-        ...words.map((w) => ({ searchText: { contains: escapeLike(w), mode: 'insensitive' as const } }))
+        ...words.map((w) => ({ searchText: ilikeContains(w) }))
       ]
     };
   }
@@ -558,7 +557,10 @@ export class KnowledgeHubService {
   /** Slug paling kecil yang masih kosong: `dasar`, lalu `dasar-2`, `dasar-3`, dst. (menghindari RESERVED_SLUGS). */
   private async nextFreeSlug(baseSlug: string): Promise<string> {
     const taken = new Set<string>(RESERVED_SLUGS);
-    for (const r of await this.prisma.knowledgeArticle.findMany({ where: { slug: { startsWith: baseSlug } }, select: { slug: true } })) {
+    for (const r of await this.prisma.knowledgeArticle.findMany({
+      where: { slug: { startsWith: escapeLike(baseSlug) } },
+      select: { slug: true }
+    })) {
       taken.add(r.slug);
     }
     if (!taken.has(baseSlug)) return baseSlug;

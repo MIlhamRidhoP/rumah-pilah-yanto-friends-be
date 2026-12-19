@@ -373,6 +373,7 @@ describe('4. events', () => {
     eventIds.push(ev.id);
     const pA = await prisma.eventParticipant.create({ data: { eventId: ev.id, membershipId: mA.id } });
     const pB = await prisma.eventParticipant.create({ data: { eventId: ev.id, membershipId: mB.id } });
+    await prisma.event.update({ where: { id: ev.id }, data: { startsAt: new Date(Date.now() - 60_000) } }); // L7: setelah event mulai
     await rejects403(events.setParticipantQualification(ev.id, pB.id, true, scopedAuth));
     const ok = await events.setParticipantQualification(ev.id, pA.id, true, scopedAuth);
     assert.ok(ok.qualifiedAt);
@@ -687,13 +688,13 @@ describe('leaderboard', () => {
     assert.ok(sb.includes(mB.id) && !sb.includes(mA.id));
     await rejectsTanpaWilayah(lb.getAnggotaBoard(noScopeAuth, 'global', undefined, 100));
 
-    // Pengguna biasa: tidak berubah (global melihat semua, peringkat komunitas lain tidak ditolak).
+    // Pengguna biasa: peringkat komunitas tetap global; peringkat ANGGOTA dibatasi ke komunitas sendiri (B-7, keputusan 7a).
     const plain = authUser(uA.id, [{ membershipId: mA.id, komunitasId: kA.id, role: 'ANGGOTA' }]);
     const pk = await kom(plain);
     assert.ok(pk.includes(kA.id) && pk.includes(kB.id));
-    assert.ok((await ang(plain, 'global')).includes(mB.id));
-    const pb = await ang(plain, 'komunitas', kB.id);
-    assert.ok(pb.includes(mB.id) && !pb.includes(mA.id));
+    const pg = await ang(plain, 'global');
+    assert.ok(pg.includes(mA.id) && !pg.includes(mB.id));
+    await rejects403(lb.getAnggotaBoard(plain, 'komunitas', kB.id, 100));
     assert.equal((await lb.getKomunitasBoard(plain, 100)).me?.komunitasId, kA.id);
   });
 
@@ -706,8 +707,9 @@ describe('leaderboard', () => {
       assert.equal((await lb.getAnggotaProfile(u, mA.id)).membershipId, mA.id);
       assert.equal((await lb.getAnggotaProfile(u, mB.id)).membershipId, mB.id);
     }
-    // Pengguna biasa: tetap boleh melihat profil anggota komunitas lain.
+    // S1 (audit 17 Des): pengguna biasa hanya boleh melihat profil sesama komunitasnya, bukan komunitas lain.
     const plain = authUser(uA.id, [{ membershipId: mA.id, komunitasId: kA.id, role: 'ANGGOTA' }]);
-    assert.equal((await lb.getAnggotaProfile(plain, mB.id)).membershipId, mB.id);
+    assert.equal((await lb.getAnggotaProfile(plain, mA.id)).membershipId, mA.id);
+    await rejects403(lb.getAnggotaProfile(plain, mB.id));
   });
 });

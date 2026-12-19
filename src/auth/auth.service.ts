@@ -1,5 +1,14 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  UnauthorizedException
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { hashPassword, verifyPassword, VerificationStatus } from '@green-community/database';
@@ -7,12 +16,14 @@ import type { AuthUser } from '@green-community/types';
 import { toAuthUser, type UserWithRoles } from './auth-user.mapper';
 import { emailInsensitive, findUserIdByEmail, normalizeEmail } from '../common/email';
 import { MailService } from '../mail/mail.service';
-import { isOwnMediaUrlWith } from '../media/media.service';
+import { isOwnMediaUrlWith, MediaService } from '../media/media.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { OtpIpLimiter } from './otp-ip-limiter';
 import {
   DEV_STATIC_OTP,
   OTP_MAX_ATTEMPTS,
   OTP_MAX_FAILED_PER_HOUR,
+  OTP_MAX_FAILED_PER_IP_PER_HOUR,
   OTP_REQUEST_MAX_PER_HOUR,
   OTP_TTL_MINUTES,
   RESET_TOKEN_TTL,
@@ -77,13 +88,17 @@ function rejectionNoteOf(documents: unknown): string | null {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  // B-5: percobaan OTP salah per (alur + akun + IP); lihat otp-ip-limiter.ts.
+  private readonly otpIpLimiter = new OtpIpLimiter(OTP_MAX_FAILED_PER_IP_PER_HOUR);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
-    private readonly mfa: MfaService
+    private readonly mfa: MfaService,
+    // N9: hapus foto profil lama dari penyimpanan saat diganti/dilepas. Opsional supaya pemakai lama (tes) tetap bisa membuat service.
+    @Optional() @Inject(MediaService) private readonly media?: MediaService
   ) {}
 
   async login(email: string, password: string, device?: DeviceContext): Promise<TokenPair | MfaChallengeResponse> {
@@ -94,7 +109,7 @@ export class AuthService {
           where: { id: userId },
           include: {
             globalRoles: true,
-            memberships: { where: { status: 'ACTIVE' }, include: { komunitas: { select: { name: true, verificationStatus: true } } } }
+            memberships: { include: { komunitas: { select: { name: true, verificationStatus: true } } } }
           }
         })
       : null;
@@ -123,7 +138,7 @@ export class AuthService {
       );
     }
 
-    const pengurusMembership = user.memberships.find((m) => m.role === 'PENGURUS');
+    const pengurusMembership = user.memberships.find((m) => m.role === 'PENGURUS' && m.status === 'ACTIVE');
     if (pengurusMembership) {
       await this.assertKomunitasApproved(pengurusMembership.komunitasId);
     }
@@ -165,7 +180,7 @@ export class AuthService {
       throw coded(UnauthorizedException, 'Pengguna tidak ditemukan atau tidak aktif', AUTH_ERROR_CODE.ACCOUNT_INACTIVE);
     }
 
-    const pengurusMembership = user.memberships.find((m) => m.role === 'PENGURUS');
+    const pengurusMembership = user.memberships.find((m) => m.role === 'PENGURUS' && m.status === 'ACTIVE');
     if (pengurusMembership) {
       await this.assertKomunitasApproved(pengurusMembership.komunitasId);
     }
@@ -203,7 +218,7 @@ export class AuthService {
     await this.issueEmailVerificationOtp(user.id, user.email);
   }
 
-  async verifyEmail(email: string, otp: string): Promise<VerifyEmailResult> {
+  async verifyEmail(email: string, otp: string, ip?: string): Promise<VerifyEmailResult> {
     // Sengaja satu kode untuk semua penyebab (salah, kedaluwarsa, habis percobaan, email tak dikenal): membedakannya membuka enumerasi email.
     const invalidOtp = () =>
       coded(UnauthorizedException, 'Kode verifikasi tidak valid atau sudah kedaluwarsa', AUTH_ERROR_CODE.OTP_INVALID);
@@ -214,7 +229,7 @@ export class AuthService {
       where: { id: userId },
       include: {
         globalRoles: true,
-        memberships: { where: { status: 'ACTIVE' }, include: { komunitas: { select: { name: true, verificationStatus: true } } } }
+        memberships: { include: { komunitas: { select: { name: true, verificationStatus: true } } } }
       }
     });
     if (!user) throw invalidOtp();
@@ -232,6 +247,9 @@ export class AuthService {
       _sum: { attempts: true }
     });
     if ((failedLastHour._sum.attempts ?? 0) >= OTP_MAX_FAILED_PER_HOUR) throw invalidOtp();
+    // Batas per (akun + IP): ditolak tanpa menyentuh hitungan OTP, supaya satu IP tidak bisa menghanguskan OTP milik akun lain.
+    const ipKey = ip ? `verify:${user.id}:${ip}` : null;
+    if (ipKey && this.otpIpLimiter.terkunci(ipKey)) throw invalidOtp();
 
     const record = await this.prisma.emailVerificationOtp.findFirst({
       where: { userId: user.id, consumedAt: null, expiresAt: { gt: new Date() } },
@@ -246,6 +264,7 @@ export class AuthService {
 
     if (!verifyPassword(otp, record.otpHash)) {
       await this.prisma.emailVerificationOtp.update({ where: { id: record.id }, data: { attempts: { increment: 1 } } });
+      if (ipKey) this.otpIpLimiter.catatGagal(ipKey);
       throw invalidOtp();
     }
 
@@ -255,7 +274,7 @@ export class AuthService {
       data: { emailVerifiedAt: new Date() },
       include: {
         globalRoles: true,
-        memberships: { where: { status: 'ACTIVE' }, include: { komunitas: { select: { name: true, verificationStatus: true } } } }
+        memberships: { include: { komunitas: { select: { name: true, verificationStatus: true } } } }
       }
     });
 
@@ -263,7 +282,7 @@ export class AuthService {
     // session until an admin approves their komunitas (the same gate login enforces), but
     // that isn't a failure of this step — return a structured "pending" result so the
     // client can show an "awaiting approval" screen instead of a red "invalid code" error.
-    const pengurusMembership = verifiedUser.memberships.find((m) => m.role === 'PENGURUS');
+    const pengurusMembership = verifiedUser.memberships.find((m) => m.role === 'PENGURUS' && m.status === 'ACTIVE');
     if (pengurusMembership) {
       const komunitas = await this.prisma.komunitas.findUnique({
         where: { id: pengurusMembership.komunitasId },
@@ -364,7 +383,7 @@ export class AuthService {
     }
   }
 
-  async verifyOtp(email: string, otp: string): Promise<{ resetToken: string }> {
+  async verifyOtp(email: string, otp: string, ip?: string): Promise<{ resetToken: string }> {
     // Satu kode untuk semua penyebab, lihat verifyEmail.
     const invalidOtp = () => coded(UnauthorizedException, 'Kode OTP tidak valid atau sudah kedaluwarsa', AUTH_ERROR_CODE.OTP_INVALID);
 
@@ -378,6 +397,9 @@ export class AuthService {
       _sum: { attempts: true }
     });
     if ((failedLastHour._sum.attempts ?? 0) >= OTP_MAX_FAILED_PER_HOUR) throw invalidOtp();
+    // Batas per (akun + IP): ditolak tanpa menyentuh hitungan OTP, supaya satu IP tidak bisa mengunci reset sandi korban.
+    const ipKey = ip ? `reset:${user.id}:${ip}` : null;
+    if (ipKey && this.otpIpLimiter.terkunci(ipKey)) throw invalidOtp();
 
     const record = await this.prisma.passwordResetOtp.findFirst({
       where: { userId: user.id, consumedAt: null, expiresAt: { gt: new Date() } },
@@ -392,6 +414,7 @@ export class AuthService {
 
     if (!verifyPassword(otp, record.otpHash)) {
       await this.prisma.passwordResetOtp.update({ where: { id: record.id }, data: { attempts: { increment: 1 } } });
+      if (ipKey) this.otpIpLimiter.catatGagal(ipKey);
       throw invalidOtp();
     }
 
@@ -473,7 +496,7 @@ export class AuthService {
       where: { id: payload.sub },
       include: {
         globalRoles: true,
-        memberships: { where: { status: 'ACTIVE' }, include: { komunitas: { select: { name: true, verificationStatus: true } } } }
+        memberships: { include: { komunitas: { select: { name: true, verificationStatus: true } } } }
       }
     });
 
@@ -485,7 +508,7 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token tidak valid');
     }
 
-    const pengurusMembership = user.memberships.find((m) => m.role === 'PENGURUS');
+    const pengurusMembership = user.memberships.find((m) => m.role === 'PENGURUS' && m.status === 'ACTIVE');
     if (pengurusMembership) {
       await this.assertKomunitasApproved(pengurusMembership.komunitasId);
     }
@@ -568,14 +591,20 @@ export class AuthService {
       data.phone = phone;
     }
 
+    const avatarLama =
+      data.avatarUrl !== undefined
+        ? (await this.prisma.user.findUnique({ where: { id: userId }, select: { avatarUrl: true } }))?.avatarUrl
+        : null;
     const user = await this.prisma.user.update({
       where: { id: userId },
       data,
       include: {
         globalRoles: true,
-        memberships: { where: { status: 'ACTIVE' }, include: { komunitas: { select: { name: true, verificationStatus: true } } } }
+        memberships: { include: { komunitas: { select: { name: true, verificationStatus: true } } } }
       }
     });
+    // N9: folder avatars/<userId> hanya milik pengguna ini, jadi berkas lama aman dihapus.
+    if (avatarLama && avatarLama !== data.avatarUrl) await this.media?.deleteOwnFile(avatarLama, [`avatars/${userId}`]);
     return { ...this.toAuthUser(user), phone: user.phone, phonePublic: user.phonePublic };
   }
 

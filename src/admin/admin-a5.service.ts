@@ -5,7 +5,6 @@ import { komunitasInRegion, assertNotAdminWilayah, regionScopeForActor } from '.
 import { adminReason, notifyPengurusAdminChange, withAdminMark } from '../common/admin-ubah-data';
 import { assertAdminRegionForKomunitas } from '../common/super-admin';
 import { round2 } from '../common/report-metrics';
-import { escapeLike } from '../knowledge-hub/knowledge-hub.service';
 import {
   KOMUNITAS_DEFAULTS,
   KOMUNITAS_DEFAULTS_BOUNDS,
@@ -17,6 +16,8 @@ import {
 } from '../komunitas/komunitas-defaults';
 import { PrismaService } from '../prisma/prisma.service';
 import { pagingOf, parseOptionalRange } from './admin-range';
+import { ulangBilaBentrokUnik } from '../common/retry-unik';
+import { ilikeContains } from '../common/teks-like';
 
 const ORDER_STATUSES = ['PENDING', 'CONFIRMED', 'COMPLETED', 'REJECTED', 'CANCELLED'] as const;
 const PRODUCT_STATUSES = ['DRAFT', 'ACTIVE', 'INACTIVE'] as const;
@@ -42,7 +43,12 @@ function boolOf(raw: string | boolean | undefined, label: string): boolean | und
 function dateOnly(raw: string | undefined, label: string): string | null {
   const v = (raw ?? '').trim();
   if (!v) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(new Date(`${v}T00:00:00Z`).getTime())) {
+  // Putaran-balik: "2026-02-30" lolos `new Date` (bergulir ke Maret) tetapi bukan tanggal yang ada.
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(v) ||
+    Number.isNaN(new Date(`${v}T00:00:00Z`).getTime()) ||
+    new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v
+  ) {
     throw new BadRequestException(`${label} harus berformat YYYY-MM-DD`);
   }
   return v;
@@ -200,9 +206,9 @@ export class AdminA5Service {
       ...(text
         ? {
             OR: [
-              { name: { contains: escapeLike(text), mode: 'insensitive' } },
-              { komunitas: { name: { contains: escapeLike(text), mode: 'insensitive' } } },
-              { ownerMembership: { user: { name: { contains: escapeLike(text), mode: 'insensitive' } } } }
+              { name: ilikeContains(text) },
+              { komunitas: { name: ilikeContains(text) } },
+              { ownerMembership: { user: { name: ilikeContains(text) } } }
             ]
           }
         : {})
@@ -341,10 +347,10 @@ export class AdminA5Service {
       ...(text
         ? {
             OR: [
-              { note: { contains: escapeLike(text), mode: 'insensitive' } },
-              { type: { name: { contains: escapeLike(text), mode: 'insensitive' } } },
-              { recordedByMembership: { user: { name: { contains: escapeLike(text), mode: 'insensitive' } } } },
-              { komunitas: { name: { contains: escapeLike(text), mode: 'insensitive' } } }
+              { note: ilikeContains(text) },
+              { type: { name: ilikeContains(text) } },
+              { recordedByMembership: { user: { name: ilikeContains(text) } } },
+              { komunitas: { name: ilikeContains(text) } }
             ]
           }
         : {})
@@ -429,11 +435,7 @@ export class AdminA5Service {
         : {}),
       ...(text
         ? {
-            OR: [
-              { buyerName: { contains: escapeLike(text), mode: 'insensitive' } },
-              { note: { contains: escapeLike(text), mode: 'insensitive' } },
-              { komunitas: { name: { contains: escapeLike(text), mode: 'insensitive' } } }
-            ]
+            OR: [{ buyerName: ilikeContains(text) }, { note: ilikeContains(text) }, { komunitas: { name: ilikeContains(text) } }]
           }
         : {})
     };
@@ -519,25 +521,27 @@ export class AdminA5Service {
     for (const k of given) (next as unknown as Record<string, number | null>)[k] = parseKomunitasDefault(k, rest[k]);
     const changed = given.filter((k) => before[k] !== next[k]);
     if (changed.length === 0) throw new BadRequestException('Tidak ada nilai yang berbeda dari bawaan saat ini');
-    await this.prisma.$transaction(async (tx) => {
-      await tx.appSetting.upsert({
-        where: { key: KOMUNITAS_DEFAULTS_SETTING_KEY },
-        create: { key: KOMUNITAS_DEFAULTS_SETTING_KEY, value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id },
-        update: { value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id }
-      });
-      await tx.auditLog.create({
-        data: {
-          actorId: actor.id,
-          action: 'PLATFORM_DEFAULTS_UPDATED',
-          entityType: 'AppSetting',
-          entityId: KOMUNITAS_DEFAULTS_SETTING_KEY,
-          diff: withAdminMark(actor, {
-            reason,
-            changes: Object.fromEntries(changed.map((k) => [k, { from: before[k], to: next[k] }]))
-          }) as unknown as Prisma.InputJsonValue
-        }
-      });
-    });
+    await ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        await tx.appSetting.upsert({
+          where: { key: KOMUNITAS_DEFAULTS_SETTING_KEY },
+          create: { key: KOMUNITAS_DEFAULTS_SETTING_KEY, value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id },
+          update: { value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id }
+        });
+        await tx.auditLog.create({
+          data: {
+            actorId: actor.id,
+            action: 'PLATFORM_DEFAULTS_UPDATED',
+            entityType: 'AppSetting',
+            entityId: KOMUNITAS_DEFAULTS_SETTING_KEY,
+            diff: withAdminMark(actor, {
+              reason,
+              changes: Object.fromEntries(changed.map((k) => [k, { from: before[k], to: next[k] }]))
+            }) as unknown as Prisma.InputJsonValue
+          }
+        });
+      })
+    );
     return this.getPlatformDefaults(actor);
   }
 }

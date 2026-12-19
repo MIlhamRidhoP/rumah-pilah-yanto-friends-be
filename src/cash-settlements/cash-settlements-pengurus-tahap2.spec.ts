@@ -573,7 +573,7 @@ describe('1. batas pencairan', () => {
     assert.equal(s.komunitas.withdrawMaxAmount, null);
     const req = await savings.createWithdrawalRequest(s.anggotaAuth, s.anggota.id, { amount: 1 });
     requestIds.push(req.id);
-    await savings.withdraw(s.petugasAuth, s.anggota.id, { amount: 400000, requestId: randomUUID() });
+    await savings.withdraw(s.pengurusAuth, s.anggota.id, { amount: 400000, requestId: randomUUID() });
   });
 
   it('pengajuan_anggota_dan_penarikan_staf_ditolak_di_bawah_minimal_dan_di_atas_maksimal_dengan_pesan_jelas', async () => {
@@ -585,19 +585,19 @@ describe('1. batas pencairan', () => {
       'Maksimal pencairan Rp 100.000 per pengajuan. Diatur Pengurus.'
     );
     await ditolak(
-      () => savings.withdraw(s.petugasAuth, s.anggota.id, { amount: 9999, requestId: randomUUID() }),
+      () => savings.withdraw(s.pengurusAuth, s.anggota.id, { amount: 9999, requestId: randomUUID() }),
       400,
       'Minimal pencairan Rp 10.000'
     );
     await ditolak(
-      () => savings.withdraw(s.petugasAuth, s.anggota.id, { amount: 100001, requestId: randomUUID() }),
+      () => savings.withdraw(s.pengurusAuth, s.anggota.id, { amount: 100001, requestId: randomUUID() }),
       400,
       'Maksimal pencairan Rp 100.000 per pengajuan. Diatur Pengurus.'
     );
     // batas persis boleh
     const a = await savings.createWithdrawalRequest(s.anggotaAuth, s.anggota.id, { amount: 10000 });
     requestIds.push(a.id);
-    await savings.withdraw(s.petugasAuth, s.anggota.id, { amount: 100000, requestId: randomUUID() });
+    await savings.withdraw(s.pengurusAuth, s.anggota.id, { amount: 100000, requestId: randomUUID() });
     assert.equal((await savings.getBalance(s.anggota.id)).balance, 400000);
   });
 
@@ -711,7 +711,7 @@ describe('7. komunitas ditangguhkan mengunci aksi uang', () => {
     await ditolak(() => savings.createWithdrawalRequest(s.anggotaAuth, s.anggota.id, { amount: 5000 }), 423, P);
     await ditolak(() => savings.resolveWithdrawalRequest(s.pengurusAuth, pending.id, { status: 'APPROVED' }), 423, P);
     await ditolak(() => savings.resolveWithdrawalRequest(s.pengurusAuth, pending2.id, { status: 'REJECTED', reason: 'x' }), 423, P);
-    await ditolak(() => savings.withdraw(s.petugasAuth, s.anggota.id, { amount: 5000, requestId: randomUUID() }), 423, P);
+    await ditolak(() => savings.withdraw(s.pengurusAuth, s.anggota.id, { amount: 5000, requestId: randomUUID() }), 423, P);
     await ditolak(() => confirm(s, 'pengurus', {}, [s.depositIds[1]], 10000), 423, P);
     await ditolak(() => settlements.cancel(s.komunitas.id, aktif.id, s.pengurusAuth, 'tes'), 423, P);
 

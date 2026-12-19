@@ -1,12 +1,13 @@
 import { IsEmail, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { NormalizeEmail } from '../../common/email';
-import { IsPhoneId } from '../../common/validation';
+import { IsPhoneId, TanpaTandaKurung } from '../../common/validation';
 
 export class UpdateUserDto {
   @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(120)
+  @TanpaTandaKurung()
   name?: string;
 
   @IsOptional()

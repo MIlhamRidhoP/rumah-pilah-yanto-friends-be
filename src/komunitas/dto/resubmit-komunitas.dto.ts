@@ -1,6 +1,6 @@
 import { ArrayMinSize, IsArray, IsEmail, IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { WasteFacility } from '@green-community/types';
-import { IsPhoneId, Trim } from '../../common/validation';
+import { IsPhoneId, Trim, TanpaTandaKurung } from '../../common/validation';
 
 /** Keputusan tim No. 62 & 77: memuat data komunitas REJECTED dengan akun pengurus yang sama. */
 export class ResubmitKomunitasPreviewDto {
@@ -21,6 +21,7 @@ export class ResubmitKomunitasDto extends ResubmitKomunitasPreviewDto {
   @IsString()
   @MinLength(2, { message: 'Nama komunitas minimal 2 karakter' })
   @MaxLength(150)
+  @TanpaTandaKurung()
   komunitasName!: string;
 
   @Trim()
@@ -56,6 +57,7 @@ export class ResubmitKomunitasDto extends ResubmitKomunitasPreviewDto {
   @IsString()
   @MinLength(2, { message: 'Nama penanggung jawab minimal 2 karakter' })
   @MaxLength(120)
+  @TanpaTandaKurung()
   contactName!: string;
 
   @Trim()

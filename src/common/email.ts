@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import type { PrismaService } from '../prisma/prisma.service';
+import { ilikeEquals } from './teks-like';
 
 /**
  * A06: email diperlakukan tidak peka huruf besar-kecil. Semua email yang masuk dipangkas dan dikecilkan sebelum disimpan atau dicari.
@@ -12,7 +13,7 @@ export function normalizeEmail(email: string): string {
 
 /** Filter Prisma `email` yang tidak peka huruf besar-kecil. */
 export function emailInsensitive(email: string) {
-  return { equals: normalizeEmail(email), mode: 'insensitive' as const };
+  return ilikeEquals(normalizeEmail(email));
 }
 
 /** Dekorator DTO: pangkas dan kecilkan email SEBELUM divalidasi (ValidationPipe memakai `transform: true`). */

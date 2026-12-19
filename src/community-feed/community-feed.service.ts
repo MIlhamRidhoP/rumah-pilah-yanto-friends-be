@@ -8,7 +8,9 @@ import {
   NotFoundException,
   Optional
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { AuthUser, PaginatedData } from '@green-community/types';
+import { isOwnFeedMediaUrlWith } from '../media/media.service';
 import { adminRegionScopeFilter, assertAdminRegionForKomunitas } from '../common/super-admin';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -17,8 +19,10 @@ import { CreatePostDto } from './dto/create-post.dto';
 import { CreateRatingDto } from './dto/create-rating.dto';
 import { ReportPostDto } from './dto/report-post.dto';
 import { UpdateCommentDto } from './dto/update-comment.dto';
+import { ilikeEquals } from '../common/teks-like';
 
 const DEFAULT_PAGE_SIZE = 20;
+const MAX_MEDIA_PER_POST = 4;
 
 /** Pemanggil feed: AuthUser dari JwtStrategy, yang `memberships`-nya hanya keanggotaan ACTIVE (dibaca ulang tiap permintaan). */
 type FeedActor = Pick<AuthUser, 'id' | 'globalRole' | 'memberships'>;
@@ -39,8 +43,20 @@ export class CommunityFeedService {
   constructor(
     private readonly prisma: PrismaService,
     // Pengurus tahap 6: notifikasi ke penulis saat post/komentar disembunyikan. Opsional supaya pemakai lama tetap bisa membuat service tanpa notifikasi.
-    @Optional() @Inject(NotificationsService) private readonly notifications?: Pick<NotificationsService, 'notify'>
+    @Optional() @Inject(NotificationsService) private readonly notifications?: Pick<NotificationsService, 'notify'>,
+    // K1: pembaca konfigurasi untuk memeriksa URL media milik sistem. Tanpa ini (tes lama) dipakai variabel lingkungan proses.
+    @Optional() @Inject(ConfigService) private readonly config?: { get(key: string): string | undefined }
   ) {}
+
+  /** K1: maksimal 4 media per post, semuanya URL berkas feed milik sistem (bukan `javascript:` atau domain luar). */
+  private assertMediaUrls(urls: string[] | undefined) {
+    if (!urls) return;
+    if (urls.length > MAX_MEDIA_PER_POST) throw new BadRequestException(`Maksimal ${MAX_MEDIA_PER_POST} foto per postingan`);
+    const reader = this.config ?? { get: (key: string) => process.env[key] };
+    if (!urls.every((u) => isOwnFeedMediaUrlWith(reader, u))) {
+      throw new BadRequestException('Foto harus diunggah lewat aplikasi; alamat gambar dari luar tidak diterima');
+    }
+  }
 
   /** B24/B39: anggota aktif (peran apa pun) di komunitas itu. Post/rating tanpa komunitas tidak punya anggota. */
   private assertActiveMember(actor: FeedActor, komunitasId: string | null) {
@@ -117,7 +133,7 @@ export class CommunityFeedService {
       ? { komunitasId }
       : actor.globalRole
         ? regionScope
-          ? { komunitas: { kecamatan: { equals: regionScope, mode: 'insensitive' as const } } }
+          ? { komunitas: { kecamatan: ilikeEquals(regionScope) } }
           : {}
         : { komunitasId: { in: actor.memberships.map((m) => m.komunitasId) } };
     const where = { status: 'APPROVED' as const, ...scope };
@@ -175,9 +191,11 @@ export class CommunityFeedService {
   async setPinned(postId: string, pinned: boolean, actor: FeedActor) {
     const post = await this.prisma.communityPost.findUnique({
       where: { id: postId },
-      select: { id: true, komunitasId: true, status: true, pinnedAt: true }
+      select: { id: true, komunitasId: true, status: true, pinnedAt: true, postType: true }
     });
     if (!post || post.status !== 'APPROVED') throw new NotFoundException('Post tidak ditemukan');
+    // Keputusan pemilik 17 Des (5a, M13): hanya Pengumuman yang boleh disematkan; melepas sematan lama tetap boleh.
+    if (pinned && post.postType !== 'PENGUMUMAN') throw new BadRequestException('Hanya Pengumuman yang dapat disematkan');
     if (!post.komunitasId) throw new BadRequestException('Post ini tidak berada di komunitas mana pun');
     const komunitasId = post.komunitasId;
     if (actor.globalRole) {
@@ -415,6 +433,14 @@ export class CommunityFeedService {
         }
       });
     });
+    // N5: penulis diberi tahu komentarnya ditampilkan kembali.
+    await this.notifyAuthor(
+      comment.authorId,
+      actor.id,
+      'Komentar Anda ditampilkan kembali',
+      byAdmin ? 'Moderator menampilkan kembali komentar Anda.' : 'Pengurus menampilkan kembali komentar Anda.',
+      { postId: comment.postId, commentId, komunitasId: comment.post.komunitasId }
+    );
     return { id: commentId, status: 'APPROVED' as const, hidden: false as const };
   }
 
@@ -482,6 +508,7 @@ export class CommunityFeedService {
 
   async createPost(actor: FeedActor, dto: CreatePostDto) {
     if (!dto.komunitasId) throw new BadRequestException('Pilih komunitas untuk membagikan postingan');
+    this.assertMediaUrls(dto.mediaUrls);
     const postType = dto.postType ?? 'KABAR_WARGA';
     // Keputusan pemilik 7 Des 2026: Pengumuman boleh dibuat Petugas, Pengurus komunitas itu, dan Admin.
     // Admin global (bukan anggota) hanya boleh memposting Pengumuman, dan hanya ke komunitas di wilayahnya.
@@ -511,6 +538,7 @@ export class CommunityFeedService {
   async updatePost(postId: string, actor: FeedActor, dto: { content?: string; mediaUrls?: string[] }) {
     const post = await this.loadAccessiblePost(postId, actor, 'write');
     if (post.authorId !== actor.id) throw new ForbiddenException('Anda hanya bisa mengubah postingan milik sendiri');
+    this.assertMediaUrls(dto.mediaUrls);
     const changed = dto.content !== undefined || dto.mediaUrls !== undefined;
     return this.prisma.communityPost.update({
       where: { id: postId },
@@ -617,7 +645,7 @@ export class CommunityFeedService {
     await this.loadAccessiblePost(postId, actor, 'write');
     const authorId = actor.id;
 
-    let parentId = dto.parentId ?? null;
+    let parentId = dto.parentId || null;
     if (parentId) {
       const parent = await this.prisma.postComment.findUnique({ where: { id: parentId }, select: { postId: true, parentId: true } });
       if (!parent || parent.postId !== postId) {

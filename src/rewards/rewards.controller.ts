@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, UseGuard
 import type { Response } from 'express';
 import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { parseExportFormat, sendExportFile } from '../common/export-file';
 import { BulkRewardActiveDto } from './dto/bulk-reward-active.dto';
@@ -58,6 +59,8 @@ export class RewardsController {
     return this.rewardsService.findRedemption(id, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PETUGAS', 'PENGURUS'], admin: true, pesan: 'Hanya petugas komunitas atau admin yang dapat menyerahkan hadiah' })
   @Post('redemptions/:id/fulfill')
   fulfillRedemption(@Param('id') id: string, @Body() dto: FulfillRedemptionDto, @CurrentUser() user: AuthUser) {
     return this.rewardsService.fulfillRedemption(id, dto, user);
@@ -69,12 +72,16 @@ export class RewardsController {
   }
 
   // Lingkup ditegakkan di service: hadiah global hanya Admin, hadiah komunitas Pengurus komunitas itu (atau Admin sewilayah).
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola hadiah' })
   @Post()
   create(@Body() dto: CreateRewardDto, @CurrentUser() user: AuthUser) {
     return this.rewardsService.create(dto, user.id, user);
   }
 
   /** Admin A4-D5: aktif/nonaktif massal (maks. 100). Didaftarkan sebelum `:id`. */
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola hadiah' })
   @Patch('bulk-active')
   bulkActive(@Body() dto: BulkRewardActiveDto, @CurrentUser() user: AuthUser) {
     return this.rewardsService.bulkActive(dto, user);
@@ -85,11 +92,15 @@ export class RewardsController {
     return this.rewardsService.findVisible(id, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola hadiah' })
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateRewardDto, @CurrentUser() user: AuthUser) {
     return this.rewardsService.update(id, dto, user.id, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola hadiah' })
   @Delete(':id')
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser, @Body() dto?: RemoveRewardDto, @Query('reason') reasonQuery?: string) {
     return this.rewardsService.remove(id, user.id, user, dto?.reason ?? reasonQuery);

@@ -648,7 +648,7 @@ describe('3b/8. akun pengguna: alasan wajib, notifikasi, penjaga staf terakhir',
     const onlyPengurus = await staff(k.id, 'PENGURUS');
     await assert.rejects(
       ctlU.updateStatus(onlyPengurus.user, { status: 'INACTIVE', reason: REASON } as never, adminA),
-      (e: unknown) => e instanceof BadRequestException && /petugas terakhir/.test((e as Error).message)
+      (e: unknown) => e instanceof BadRequestException && /Pengurus terakhir/.test((e as Error).message)
     );
     assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: onlyPengurus.user } })).status, 'ACTIVE');
     // Petugas terakhir tetapi ada Pengurus aktif: diizinkan (Pengurus dihitung pencatat).
@@ -712,7 +712,7 @@ describe('9. ekspor csv|xlsx|pdf', () => {
       ['pdf', '%PDF']
     ] as const) {
       const res = mkRes();
-      await ctlK.exportList(adminA, res as never, fmt, undefined, undefined, KEC_A);
+      await ctlK.exportList(adminA, res as never, { format: fmt, kecamatan: KEC_A });
       assert.equal(res.headers['X-Export-Count'], String(expected));
       assert.equal(res.headers['X-Export-Truncated'], 'false');
       // Bug PDF 13 Des: PDF tanpa Content-Disposition (memicu net::ERR_FAILED di Chromium); nama berkas di X-Export-Filename.
@@ -727,7 +727,7 @@ describe('9. ekspor csv|xlsx|pdf', () => {
       } else assert.equal(text, magic);
     }
     const res = mkRes();
-    await assert.rejects(async () => ctlK.exportList(adminA, res as never, 'doc'), BadRequestException);
+    await assert.rejects(async () => ctlK.exportList(adminA, res as never, { format: 'doc' }), BadRequestException);
     const audit = await prisma.auditLog.findFirst({ where: { actorId: adminA.id, action: 'KOMUNITAS_EXPORTED' } });
     assert.ok(audit);
   });

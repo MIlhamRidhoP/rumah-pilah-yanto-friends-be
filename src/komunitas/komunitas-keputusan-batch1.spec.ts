@@ -186,7 +186,7 @@ describe('Keputusan tim Batch 1: komunitas & akses', () => {
 
         // 4) Pengurus tahap 2 (keputusan pemilik 10 Des): penarikan tabungan KINI terkunci (423); membaca saldo tetap boleh.
         await assert.rejects(
-          waste.savings.withdraw(petugasAuth, anggota.id, { amount: 5000, requestId: crypto.randomUUID() }),
+          waste.savings.withdraw(pengurusAuth, anggota.id, { amount: 5000, requestId: crypto.randomUUID() }),
           (err: { status?: number }) => err.status === 423
         );
         assert.equal((await waste.savings.getBalance(anggota.id)).balance, 20000);

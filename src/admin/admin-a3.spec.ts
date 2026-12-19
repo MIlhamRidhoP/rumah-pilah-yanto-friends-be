@@ -356,7 +356,7 @@ describe('A3-D3 Admin mengikuti batas mundur; jendela koreksi 365 hari', () => {
   it('jendela koreksi Admin = 365 hari dari tanggal timbang', async () => {
     const tooOld = await deposit(kA.id, anggotaA.membershipId, { weighedAt: ago(400 * DAY) });
     const ok = await deposit(kA.id, anggotaA.membershipId, { weighedAt: ago(200 * DAY) });
-    const dto = { totalWeightKg: 2, lines, reason: 'Koreksi data lama' } as never;
+    const dto = { totalWeightKg: 2, lines, reason: 'Koreksi data lama', notes: 'Koreksi data lama' } as never;
     await assert.rejects(waste.service.correctByStaff(tooOld.id, dto, adminA), /365 hari/);
     await waste.service.correctByStaff(ok.id, dto, adminA);
   });

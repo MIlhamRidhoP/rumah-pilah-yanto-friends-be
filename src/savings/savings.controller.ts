@@ -5,6 +5,8 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
 import { CreateWithdrawalRequestDto } from './dto/create-withdrawal-request.dto';
 import { LedgerQueryDto } from './dto/ledger-query.dto';
+import { ListWithdrawalRequestsQueryDto } from './dto/list-withdrawal-requests-query.dto';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { ResolveWithdrawalRequestDto } from './dto/resolve-withdrawal-request.dto';
 import { SavingsService } from './savings.service';
 
@@ -24,11 +26,13 @@ export class SavingsController {
   listKomunitasWithdrawalRequests(
     @Param('komunitasId') komunitasId: string,
     @CurrentUser() user: AuthUser,
-    @Query('status') status?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED'
+    @Query() query: ListWithdrawalRequestsQueryDto
   ) {
-    return this.savings.listKomunitasWithdrawalRequests(user, komunitasId, status);
+    return this.savings.listKomunitasWithdrawalRequests(user, komunitasId, query.status);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: false, pesan: 'Pencairan diproses oleh Pengurus komunitas' })
   @Patch('withdrawal-requests/:requestId/resolve')
   resolveWithdrawalRequest(@Param('requestId') requestId: string, @CurrentUser() user: AuthUser, @Body() dto: ResolveWithdrawalRequestDto) {
     return this.savings.resolveWithdrawalRequest(user, requestId, dto);
@@ -66,6 +70,8 @@ export class SavingsController {
     return this.savings.createWithdrawalRequest(user, membershipId, dto);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: false, pesan: 'Penarikan saldo dicatat oleh Pengurus komunitas' })
   @Post(':membershipId/withdrawals')
   async withdraw(@Param('membershipId') membershipId: string, @CurrentUser() user: AuthUser, @Body() dto: CreateWithdrawalDto) {
     return this.savings.withdraw(user, membershipId, dto);

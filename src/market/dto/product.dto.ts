@@ -18,6 +18,7 @@ import {
   ValidateIf,
   ValidateNested
 } from 'class-validator';
+import { TanpaTandaKurung } from '../../common/validation';
 
 export const MARKET_CATEGORIES = ['OLAHAN', 'PILAHAN'] as const;
 export const MARKET_OWNER_TYPES = ['KOMUNITAS', 'ANGGOTA'] as const;
@@ -33,6 +34,7 @@ export class CreateProductDto {
   @IsString()
   @MinLength(2, { message: 'Nama produk minimal 2 karakter' })
   @MaxLength(120)
+  @TanpaTandaKurung()
   name!: string;
 
   @IsOptional()
@@ -52,9 +54,9 @@ export class CreateProductDto {
   unit!: string;
 
   /** Rupiah bulat per satuan. */
-  @IsInt()
-  @Min(1)
-  @Max(MAX_PRICE)
+  @IsInt({ message: 'Harga harus berupa bilangan bulat rupiah' })
+  @Min(1, { message: 'Harga harus lebih dari Rp 0' })
+  @Max(MAX_PRICE, { message: 'Harga terlalu besar' })
   price!: number;
 
   /** Stok awal; setelahnya hanya lewat penyesuaian atomik. */
@@ -96,6 +98,7 @@ export class UpdateProductDto {
   @IsString()
   @MinLength(2)
   @MaxLength(120)
+  @TanpaTandaKurung()
   name?: string;
 
   @IsOptional()
@@ -116,9 +119,9 @@ export class UpdateProductDto {
   unit?: string;
 
   @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(MAX_PRICE)
+  @IsInt({ message: 'Harga harus berupa bilangan bulat rupiah' })
+  @Min(1, { message: 'Harga harus lebih dari Rp 0' })
+  @Max(MAX_PRICE, { message: 'Harga terlalu besar' })
   price?: number;
 
   /** Penanda "Dari olahan" (dibuat dari hasil pengolahan sampah komunitas). */
@@ -187,6 +190,7 @@ export class CreateProductFromProcessingDto {
   @IsString()
   @MinLength(2, { message: 'Nama produk minimal 2 karakter' })
   @MaxLength(120)
+  @TanpaTandaKurung()
   name?: string;
 
   @IsOptional()
@@ -208,9 +212,9 @@ export class CreateProductFromProcessingDto {
   @MaxLength(20)
   unit?: string;
 
-  @IsInt()
-  @Min(1)
-  @Max(MAX_PRICE)
+  @IsInt({ message: 'Harga harus berupa bilangan bulat rupiah' })
+  @Min(1, { message: 'Harga harus lebih dari Rp 0' })
+  @Max(MAX_PRICE, { message: 'Harga terlalu besar' })
   price!: number;
 
   /** Stok awal (bilangan bulat per satuan); bawaan 0 karena satuan jual bisa berbeda dari kg. */

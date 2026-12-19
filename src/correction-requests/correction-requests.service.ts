@@ -68,6 +68,7 @@ export class CorrectionRequestsService {
     // Validasi lewat jalur pratinjau yang sama dengan koreksi nyata (hak akses staf, katalog, tanggal, kepemilikan, nilai ledger/poin).
     const preview = await this.wasteTransactions.previewCorrection(transactionId, dto.payload, user, { proposal: true });
     if (preview.wouldBeRejected) throw new BadRequestException(preview.wouldBeRejected.message);
+    if (preview.tanpaPerubahan) throw new BadRequestException('Tidak ada perubahan pada koreksi ini. Ubah berat atau baris dulu.');
 
     const created = await this.prisma.$transaction(async (db) => {
       // Kunci per setoran supaya dua pengajuan bersamaan tidak lolos keduanya.

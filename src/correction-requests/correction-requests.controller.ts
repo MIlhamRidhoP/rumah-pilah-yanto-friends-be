@@ -4,6 +4,7 @@ import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { KomunitasRoles } from '../common/decorators/komunitas-role.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { KomunitasRoleGuard } from '../common/guards/komunitas-role.guard';
 import { CorrectionRequestsService } from './correction-requests.service';
 import { CreateCorrectionRequestDto } from './dto/create-correction-request.dto';
@@ -33,11 +34,15 @@ export class CorrectionRequestsController {
     return this.service.findOne(id, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus yang dapat memutuskan pengajuan koreksi' })
   @Post('correction-requests/:id/approve')
   approve(@Param('id') id: string, @CurrentUser() user: AuthUser, @Body() dto?: ApproveCorrectionRequestDto) {
     return this.service.approve(id, user, dto?.reason);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus yang dapat memutuskan pengajuan koreksi' })
   @Post('correction-requests/:id/reject')
   reject(@Param('id') id: string, @Body() dto: RejectCorrectionRequestDto, @CurrentUser() user: AuthUser) {
     return this.service.reject(id, dto, user);

@@ -5,7 +5,8 @@ import { PriceTierDto } from './price-tier.dto';
 
 export class UpdatePriceDto {
   @IsInt({ message: 'Harga harus berupa bilangan bulat rupiah' })
-  @Min(0, { message: 'Harga tidak boleh kurang dari 0' })
+  // M6: harga baru mengaktifkan jenis (status ACTIVE), jadi harus > 0.
+  @Min(1, { message: 'Harga harus lebih dari Rp 0' })
   @Max(DECIMAL_12_2_MAX, { message: 'Harga terlalu besar' })
   price!: number;
 

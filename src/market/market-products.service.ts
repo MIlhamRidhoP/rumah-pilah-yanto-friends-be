@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@green-community/database';
 import type { AuthUser, MarketMyProduct, MarketProductManage, MarketProductSummary } from '@green-community/types';
-import { escapeLike } from '../knowledge-hub/knowledge-hub.service';
+import { ilikeContains } from '../common/teks-like';
 import { MediaService } from '../media/media.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -105,8 +105,7 @@ export class MarketProductsService {
   private search(q: string | undefined): Prisma.MarketProductWhereInput {
     const text = (q ?? '').trim();
     if (!text) return {};
-    const contains = escapeLike(text);
-    return { OR: [{ name: { contains, mode: 'insensitive' } }, { description: { contains, mode: 'insensitive' } }] };
+    return { OR: [{ name: ilikeContains(text) }, { description: ilikeContains(text) }] };
   }
 
   /** Foto harus media milik sistem di folder `market-products`; string kosong/null melepas foto. */
@@ -278,6 +277,11 @@ export class MarketProductsService {
       },
       include: MANAGE_INCLUDE
     });
+    // N9: foto lama dihapus dari penyimpanan bila diganti/dilepas dan tidak dipakai produk lain.
+    if (photoUrl !== undefined && existing.photoUrl && existing.photoUrl !== photoUrl) {
+      const dipakaiLain = await this.prisma.marketProduct.count({ where: { photoUrl: existing.photoUrl, id: { not: id } } });
+      if (dipakaiLain === 0) await this.media.deleteOwnFile(existing.photoUrl, [MARKET_MEDIA_FOLDER]);
+    }
     // Pemilik baru (diganti atau ditunjuk) diberi tahu; pemilik yang tidak berubah tidak.
     if (owner?.ownerMembershipId) await this.notifyNewOwner(owner.ownerMembershipId, user.id, row);
     return this.toManage(row);

@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { MailModule } from '../mail/mail.module';
+import { MediaModule } from '../media/media.module';
 import { authThrottlerModule } from './auth-throttle';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -15,6 +16,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
   imports: [
     PassportModule,
     MailModule,
+    MediaModule,
     authThrottlerModule(),
     JwtModule.registerAsync({
       imports: [ConfigModule],

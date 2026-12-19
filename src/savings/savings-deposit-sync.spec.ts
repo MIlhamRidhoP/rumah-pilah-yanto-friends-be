@@ -149,7 +149,7 @@ describe('Penulisan ledger saat verifikasi, koreksi, hapus (Task 4c)', () => {
     const s = await scenario({ minDeposits: 0 });
     const d = await s.deposit([{ id: s.itemA.id, qty: 2 }]); // 28600
     await on.service.updateStatus(d.id, 'VERIFIED', s.verifier);
-    await on.savings.withdraw(s.petugasAuth, s.anggota.id, { amount: 25000, requestId: crypto.randomUUID() }); // sisa 3600
+    await on.savings.withdraw(s.verifier, s.anggota.id, { amount: 25000, requestId: crypto.randomUUID() }); // sisa 3600
     await assert.rejects(
       on.service.correctByStaff(d.id, correctDto(s.itemB.id, 1, 9900), s.verifier), // KOREKSI -18700 akan membuat -15100
       /Koreksi ditolak: saldo tabungan anggota akan menjadi minus/
@@ -157,9 +157,9 @@ describe('Penulisan ledger saat verifikasi, koreksi, hapus (Task 4c)', () => {
     const b = await on.savings.getBalance(s.anggota.id);
     assert.equal(b.balance, 3600);
     assert.equal(b.negative, false);
-    await on.savings.withdraw(s.petugasAuth, s.anggota.id, { amount: 1, requestId: crypto.randomUUID() });
+    await on.savings.withdraw(s.verifier, s.anggota.id, { amount: 1, requestId: crypto.randomUUID() });
     await assert.rejects(
-      on.savings.withdraw(s.petugasAuth, s.anggota.id, { amount: 99999, requestId: crypto.randomUUID() }),
+      on.savings.withdraw(s.verifier, s.anggota.id, { amount: 99999, requestId: crypto.randomUUID() }),
       /Saldo tidak cukup/
     );
   });

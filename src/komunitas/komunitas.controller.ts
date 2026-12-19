@@ -55,6 +55,14 @@ import { RequestJoinDto } from './dto/request-join.dto';
 import { ResolveJoinRequestDto } from './dto/resolve-join-request.dto';
 import { RespondInvitationDto } from './dto/respond-invitation.dto';
 import { SuspendKomunitasDto } from './dto/suspend-komunitas.dto';
+import {
+  ExportKomunitasQueryDto,
+  JelajahQueryDto,
+  ListDeletedQueryDto,
+  ListJoinRequestsQueryDto,
+  ListKomunitasQueryDto,
+  ListMembersQueryDto
+} from './dto/query-komunitas.dto';
 import { UpdateMemberStatusDto } from './dto/update-member-status.dto';
 import { UpdateMemberWithdrawExemptDto } from './dto/update-member-withdraw-exempt.dto';
 import { VerifyKomunitasDto } from './dto/verify-komunitas.dto';
@@ -89,34 +97,34 @@ export class KomunitasController {
 
   @UseGuards(JwtAuthGuard)
   @Get()
-  list(
-    @CurrentUser() user: AuthUser,
-    @Query('search') search?: string,
-    @Query('verificationStatus') verificationStatus?: VerificationStatus,
-    @Query('kecamatan') kecamatan?: string,
-    @Query('suspended') suspended?: string,
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-    // Admin A2 (hanya berlaku untuk admin global): periode agregat, mode hadiah, filter perhatian.
-    @Query('dateFrom') dateFrom?: string,
-    @Query('dateTo') dateTo?: string,
-    @Query('rewardDisplay') rewardDisplay?: string,
-    @Query('attention') attention?: string
-  ) {
-    return this.komunitasService.list({
-      // UA02: pengguna biasa (Jelajah, Gabung Komunitas) hanya melihat komunitas APPROVED; konsol admin tetap melihat semua status.
-      publicOnly: !user.globalRole,
-      adminActorId: user.globalRole ? user.id : undefined,
+  list(@CurrentUser() user: AuthUser, @Query() query: ListKomunitasQueryDto) {
+    const {
       search,
       verificationStatus,
       kecamatan,
       suspended,
       sortBy,
       sortOrder,
-      page: page ? Number(page) : undefined,
-      pageSize: pageSize ? Number(pageSize) : undefined,
+      page,
+      pageSize,
+      dateFrom,
+      dateTo,
+      rewardDisplay,
+      attention
+    } = query;
+    return this.komunitasService.list({
+      // UA02: pengguna biasa (Jelajah, Gabung Komunitas) hanya melihat komunitas APPROVED; konsol admin tetap melihat semua status.
+      publicOnly: !user.globalRole,
+      adminActorId: user.globalRole ? user.id : undefined,
+      search,
+      verificationStatus: verificationStatus as VerificationStatus | undefined,
+      kecamatan,
+      suspended,
+      sortBy,
+      sortOrder,
+      page,
+      pageSize,
+      // Admin A2 (hanya berlaku untuk admin global): periode agregat, mode hadiah, filter perhatian.
       ...(user.globalRole ? { dateFrom, dateTo, rewardDisplay, attention } : {})
     });
   }
@@ -125,24 +133,34 @@ export class KomunitasController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(GlobalRole.SUPER_ADMIN, GlobalRole.REGIONAL_ADMIN)
   @Get('export')
-  async exportList(
-    @CurrentUser() user: AuthUser,
-    @Res() res: Response,
-    @Query('format') formatRaw?: string,
-    @Query('search') search?: string,
-    @Query('verificationStatus') verificationStatus?: VerificationStatus,
-    @Query('kecamatan') kecamatan?: string,
-    @Query('suspended') suspended?: string,
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: string,
-    @Query('dateFrom') dateFrom?: string,
-    @Query('dateTo') dateTo?: string,
-    @Query('rewardDisplay') rewardDisplay?: string,
-    @Query('attention') attention?: string
-  ) {
+  async exportList(@CurrentUser() user: AuthUser, @Res() res: Response, @Query() query: ExportKomunitasQueryDto) {
+    const {
+      format: formatRaw,
+      search,
+      verificationStatus,
+      kecamatan,
+      suspended,
+      sortBy,
+      sortOrder,
+      dateFrom,
+      dateTo,
+      rewardDisplay,
+      attention
+    } = query;
     const format = parseExportFormat(formatRaw);
     const file = await this.komunitasService.exportFile(
-      { search, verificationStatus, kecamatan, suspended, sortBy, sortOrder, dateFrom, dateTo, rewardDisplay, attention },
+      {
+        search,
+        verificationStatus: verificationStatus as VerificationStatus | undefined,
+        kecamatan,
+        suspended,
+        sortBy,
+        sortOrder,
+        dateFrom,
+        dateTo,
+        rewardDisplay,
+        attention
+      },
       user,
       format
     );
@@ -167,18 +185,12 @@ export class KomunitasController {
   // Jelajah Komunitas (Linkage, PWA Anggota): daftar publik komunitas lain tanpa data internal. Harus sebelum ':id'.
   @UseGuards(JwtAuthGuard)
   @Get('jelajah')
-  jelajah(
-    @CurrentUser() user: AuthUser,
-    @Query('search') search?: string,
-    @Query('kecamatan') kecamatan?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string
-  ) {
+  jelajah(@CurrentUser() user: AuthUser, @Query() query: JelajahQueryDto) {
     return this.komunitasService.jelajah(user, {
-      search,
-      kecamatan,
-      page: page ? Number(page) : undefined,
-      pageSize: pageSize ? Number(pageSize) : undefined
+      search: query.search,
+      kecamatan: query.kecamatan,
+      page: query.page,
+      pageSize: query.pageSize
     });
   }
 
@@ -272,20 +284,13 @@ export class KomunitasController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(GlobalRole.SUPER_ADMIN, GlobalRole.REGIONAL_ADMIN)
   @Get('deleted')
-  listDeleted(
-    @CurrentUser() user: AuthUser,
-    @Query('search') search?: string,
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string
-  ) {
+  listDeleted(@CurrentUser() user: AuthUser, @Query() query: ListDeletedQueryDto) {
     return this.komunitasService.listDeleted(user, {
-      search,
-      sortBy,
-      sortOrder,
-      page: page ? Number(page) : undefined,
-      pageSize: pageSize ? Number(pageSize) : undefined
+      search: query.search,
+      sortBy: query.sortBy,
+      sortOrder: query.sortOrder,
+      page: query.page,
+      pageSize: query.pageSize
     });
   }
 
@@ -396,13 +401,8 @@ export class KomunitasController {
   @UseGuards(JwtAuthGuard, KomunitasRoleGuard)
   @KomunitasRoles(KomunitasRole.PENGURUS, KomunitasRole.PETUGAS)
   @Get(':komunitasId/members')
-  listMembers(
-    @Param('komunitasId') komunitasId: string,
-    @Query('role') role?: PrismaKomunitasRole,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string
-  ) {
-    return this.komunitasService.listMembers(komunitasId, role, page ? Number(page) : undefined, pageSize ? Number(pageSize) : undefined);
+  listMembers(@Param('komunitasId') komunitasId: string, @Query() query: ListMembersQueryDto) {
+    return this.komunitasService.listMembers(komunitasId, query.role as PrismaKomunitasRole | undefined, query.page, query.pageSize);
   }
 
   @UseGuards(JwtAuthGuard, KomunitasRoleGuard)
@@ -449,6 +449,19 @@ export class KomunitasController {
     @CurrentUser() user: AuthUser
   ) {
     return this.komunitasService.updateMemberStatus(komunitasId, membershipId, dto, user);
+  }
+
+  // Nonaktifkan/aktifkan SEMUA baris keanggotaan satu orang di komunitas ini dalam satu transaksi (pengganti PATCH berurutan per baris).
+  @UseGuards(JwtAuthGuard, KomunitasRoleGuard)
+  @KomunitasRoles(KomunitasRole.PENGURUS)
+  @Patch(':komunitasId/members/by-user/:userId/status')
+  updateMemberStatusByUser(
+    @Param('komunitasId') komunitasId: string,
+    @Param('userId') userId: string,
+    @Body() dto: UpdateMemberStatusDto,
+    @CurrentUser() user: AuthUser
+  ) {
+    return this.komunitasService.updateMemberStatusByUser(komunitasId, userId, dto, user);
   }
 
   // Ubah peran oleh Pengurus (naik/turun); respons memuat peran tertinggi baru.
@@ -517,8 +530,8 @@ export class KomunitasController {
   @UseGuards(JwtAuthGuard, KomunitasRoleGuard)
   @KomunitasRoles(KomunitasRole.PENGURUS)
   @Get(':komunitasId/join-requests')
-  listJoinRequests(@Param('komunitasId') komunitasId: string, @Query('status') status?: 'PENDING' | 'APPROVED' | 'REJECTED') {
-    return this.komunitasService.listJoinRequests(komunitasId, status);
+  listJoinRequests(@Param('komunitasId') komunitasId: string, @Query() query: ListJoinRequestsQueryDto) {
+    return this.komunitasService.listJoinRequests(komunitasId, query.status);
   }
 
   @UseGuards(JwtAuthGuard, KomunitasRoleGuard)
@@ -543,8 +556,8 @@ export class KomunitasController {
 
   @UseGuards(JwtAuthGuard)
   @Get(':id/achievements')
-  achievements(@Param('id') id: string) {
-    return this.komunitasService.achievements(id);
+  achievements(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.komunitasService.achievements(id, user);
   }
 
   @UseGuards(JwtAuthGuard)

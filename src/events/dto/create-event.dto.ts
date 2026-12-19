@@ -1,11 +1,12 @@
 import { IsDateString, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
-import { INT4_MAX, Trim } from '../../common/validation';
+import { INT4_MAX, Trim, TanpaTandaKurung } from '../../common/validation';
 
 export class CreateEventDto {
   @Trim()
   @IsString()
   @IsNotEmpty({ message: 'Judul event wajib diisi' })
   @MaxLength(200, { message: 'Judul event maksimal 200 karakter' })
+  @TanpaTandaKurung()
   title!: string;
 
   @IsString()

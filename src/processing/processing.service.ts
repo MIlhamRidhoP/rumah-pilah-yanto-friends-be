@@ -18,6 +18,7 @@ import type { CreateProcessingRecordDto } from './dto/create-processing-record.d
 import type { CreateProcessingTypeDto } from './dto/create-processing-type.dto';
 import type { QueryProcessingRecordsDto } from './dto/query-processing.dto';
 import type { UpdateProcessingTypeDto } from './dto/update-processing-type.dto';
+import { ilikeEquals } from '../common/teks-like';
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -147,7 +148,7 @@ export class ProcessingService {
 
   private async assertNameFree(komunitasId: string, name: string, exceptId?: string) {
     const dup = await this.prisma.processingType.findFirst({
-      where: { komunitasId, name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+      where: { komunitasId, name: ilikeEquals(name), ...(exceptId ? { id: { not: exceptId } } : {}) },
       select: { id: true }
     });
     if (dup) throw new ConflictException(DUPLICATE_TYPE_MESSAGE);

@@ -1,6 +1,7 @@
-import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { NormalizeEmail } from '../../common/email';
-import { IsPhoneId, Trim } from '../../common/validation';
+import { IsPhoneId, Trim, TanpaTandaKurung } from '../../common/validation';
+import { SandiBaru } from '../../common/sandi';
 
 /** Admin A2-D5: Admin membuat akun komunitas (Anggota/Petugas/Pengurus) dengan sandi awal; akun wajib ganti sandi saat masuk pertama. */
 export class CreateCommunityAccountDto {
@@ -8,6 +9,7 @@ export class CreateCommunityAccountDto {
   @IsString({ message: 'Nama wajib diisi' })
   @IsNotEmpty({ message: 'Nama wajib diisi' })
   @MaxLength(120, { message: 'Nama maksimal 120 karakter' })
+  @TanpaTandaKurung()
   name!: string;
 
   @NormalizeEmail()
@@ -27,8 +29,6 @@ export class CreateCommunityAccountDto {
   @IsIn(['ANGGOTA', 'PETUGAS', 'PENGURUS'], { message: 'Peran harus ANGGOTA, PETUGAS, atau PENGURUS' })
   role!: 'ANGGOTA' | 'PETUGAS' | 'PENGURUS';
 
-  @IsString({ message: 'Sandi awal wajib diisi' })
-  @MinLength(6, { message: 'Kata sandi minimal 6 karakter' })
-  @MaxLength(72, { message: 'Kata sandi maksimal 72 karakter' })
+  @SandiBaru()
   initialPassword!: string;
 }

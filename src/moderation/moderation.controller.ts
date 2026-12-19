@@ -10,6 +10,7 @@ import { CreatePostAdminDto } from './dto/create-post-admin.dto';
 import { DeletePostAdminDto } from './dto/delete-post-admin.dto';
 import { ListPostsAdminQueryDto } from './dto/list-posts-admin-query.dto';
 import { ListQueueQueryDto } from './dto/list-queue-query.dto';
+import { RestorePostAdminDto } from './dto/restore-post-admin.dto';
 import { ReviewQueueItemDto } from './dto/review-queue-item.dto';
 import { UpdatePostAdminDto } from './dto/update-post-admin.dto';
 import { MODERATION_STANDARD_REASONS } from './moderation.constants';
@@ -69,6 +70,12 @@ export class ModerationController {
   @Get('posts/:id')
   getPost(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.moderationService.getPostDetail(id, user.id);
+  }
+
+  // M7: tayangkan kembali post yang disembunyikan (alasan wajib; audit + notifikasi penulis).
+  @Post('posts/:id/restore')
+  restorePost(@Param('id') id: string, @Body() dto: RestorePostAdminDto, @CurrentUser() user: AuthUser) {
+    return this.moderationService.restorePost(id, dto.reason, user.id);
   }
 
   @Post('posts')

@@ -322,6 +322,7 @@ describe('A4 Event', () => {
 
   it('bagikan poin: event komunitas buatan Pengurus oleh Admin beralasan + notifikasi; event Global hanya Super Admin (A4-D2)', async () => {
     const e = await newEvent(pengurusA.auth, kA.id);
+    await prisma.event.update({ where: { id: e.id }, data: { startsAt: new Date(Date.now() - 60_000) } }); // L7: kehadiran/poin hanya setelah event mulai
     await prisma.eventParticipant.create({ data: { eventId: e.id, membershipId: anggotaA.membershipId, qualifiedAt: new Date() } });
     const pv = await events.awardPreview(e.id, adminA);
     assert.equal(pv.penerima, 1);
@@ -342,6 +343,7 @@ describe('A4 Event', () => {
     assert.equal((await events.awardPreview(e.id, adminA)).sudahDibagikan, true);
 
     const g = await newEvent(superAdmin, null);
+    await prisma.event.update({ where: { id: g.id }, data: { startsAt: new Date(Date.now() - 60_000) } }); // L7: kehadiran/poin hanya setelah event mulai
     await prisma.eventParticipant.create({ data: { eventId: g.id, membershipId: anggotaA.membershipId, qualifiedAt: new Date() } });
     await rejectsWith(events.awardPreview(g.id, adminA), ForbiddenException);
     await rejectsWith(events.awardPoints(g.id, adminA.id, adminA, REASON), ForbiddenException);

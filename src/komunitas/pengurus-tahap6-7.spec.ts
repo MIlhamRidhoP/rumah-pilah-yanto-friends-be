@@ -222,11 +222,13 @@ describe('event: buatan Admin hanya dilihat Pengurus, poin dan Bagikan poin', ()
     await rejects403(events.remove(e.id, w.pengurus.user.id, w.pengurus.auth));
     // Lihat + centang hadir tetap boleh.
     const p = await prisma.eventParticipant.create({ data: { eventId: e.id, membershipId: w.anggota.m.id } });
+    await prisma.event.update({ where: { id: e.id }, data: { startsAt: new Date(Date.now() - 60_000) } }); // L7: setelah event mulai
     const q = await events.setParticipantQualification(e.id, p.id, true, w.pengurus.auth);
     assert.ok(q.qualifiedAt);
     const detail = (await events.detail(e.id, w.pengurus.auth)) as { dibuatOleh: string };
     assert.equal(detail.dibuatOleh, 'ADMIN');
-    const list = (await events.list({ komunitasId: w.a.id } as never, w.pengurus.auth)).items as {
+    // Lingkup KOMUNITAS: event global sisa uji lain di DB bersama bisa mendorong event ini keluar dari halaman 1 (urut startsAt naik).
+    const list = (await events.list({ komunitasId: w.a.id, scope: 'KOMUNITAS' } as never, w.pengurus.auth)).items as {
       id: string;
       dibuatOleh: string | null;
     }[];
@@ -295,6 +297,7 @@ describe('event: buatan Admin hanya dilihat Pengurus, poin dan Bagikan poin', ()
     const pHadir = await prisma.eventParticipant.create({ data: { eventId: e.id, membershipId: hadir.m.id } });
     await prisma.eventParticipant.create({ data: { eventId: e.id, membershipId: absen.m.id } });
 
+    await prisma.event.update({ where: { id: e.id }, data: { startsAt: new Date(Date.now() - 60_000) } }); // L7: setelah event mulai
     // Belum ada yang dicentang: galat jelas, tanpa efek.
     await assert.rejects(events.awardPoints(e.id, w.pengurus.user.id, w.pengurus.auth), /Belum ada peserta yang ditandai/);
     assert.equal((await prisma.event.findUniqueOrThrow({ where: { id: e.id } })).pointsAwardedAt, null);
@@ -325,6 +328,7 @@ describe('event: buatan Admin hanya dilihat Pengurus, poin dan Bagikan poin', ()
     const w = await world();
     const e = await events.create(dto({ komunitasId: w.a.id, pointsReward: 10 }), w.pengurus.user.id, w.pengurus.auth);
     const p = await prisma.eventParticipant.create({ data: { eventId: e.id, membershipId: w.anggota.m.id } });
+    await prisma.event.update({ where: { id: e.id }, data: { startsAt: new Date(Date.now() - 60_000) } }); // L7: setelah event mulai
     await events.setParticipantQualification(e.id, p.id, true, w.pengurus.auth);
     for (const who of [w.anggota, w.petugas, w.pengurusB]) await rejects403(events.awardPoints(e.id, who.user.id, who.auth));
     await rejects403(events.awardPoints(e.id, w.adminLuar.id, w.adminLuar));
@@ -340,7 +344,7 @@ describe('event: buatan Admin hanya dilihat Pengurus, poin dan Bagikan poin', ()
 
 describe('feed: sematan satu per komunitas, sembunyikan dan tampilkan kembali', () => {
   const post = (komunitasId: string, authorId: string, content = 'Isi post uji') =>
-    prisma.communityPost.create({ data: { komunitasId, authorId, content } });
+    prisma.communityPost.create({ data: { komunitasId, authorId, content, postType: 'PENGUMUMAN' } }); // M13: sematan hanya Pengumuman
 
   it('sematan_baru_melepas_sematan_lama_dalam_satu_transaksi_dan_disebut_di_respons', async () => {
     const w = await world();

@@ -14,6 +14,7 @@ import {
 import { AdminA5Service } from '../admin/admin-a5.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseReportRange, ReportsService, type ReportSummary } from './reports.service';
+import { assertKomunitasAdaUntukJejak } from '../common/admin-wilayah';
 
 export const REPORT_EXPORT_BAGIAN = [
   'ringkasan',
@@ -295,6 +296,8 @@ export class ReportsExportService {
     table = { ...table, rows: limited.rows, ...(limited.truncated ? { footer: undefined } : {}) };
     if (limited.truncated)
       table.subtitle = [...(table.subtitle ?? []), `Dibatasi ${EXPORT_MAX_ROWS.toLocaleString('id-ID')} baris pertama.`];
+    // Jejak ekspor menulis komunitasId (FK): pastikan ada sebelum menulis (sesudah pagar peran/wilayah di ReportsService).
+    await assertKomunitasAdaUntukJejak(this.prisma, komunitasId);
     const buffer = await renderExport(format, table);
     await this.prisma.auditLog.create({
       data: {

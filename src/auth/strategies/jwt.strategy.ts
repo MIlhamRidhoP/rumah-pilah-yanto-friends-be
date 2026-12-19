@@ -51,7 +51,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       where: { id: payload.sub },
       include: {
         globalRoles: true,
-        memberships: { where: { status: 'ACTIVE' }, include: { komunitas: { select: { name: true, verificationStatus: true } } } }
+        memberships: { include: { komunitas: { select: { name: true, verificationStatus: true } } } }
       }
     });
 

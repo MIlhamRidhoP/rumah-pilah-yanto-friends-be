@@ -1,6 +1,6 @@
 import { IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUrl, Max, MaxLength, Min } from 'class-validator';
 import { RewardCategory, RewardFulfillmentMethod } from '@green-community/database';
-import { INT4_MAX, Trim } from '../../common/validation';
+import { INT4_MAX, Trim, TanpaTandaKurung } from '../../common/validation';
 
 export class UpdateRewardDto {
   @IsOptional()
@@ -8,6 +8,7 @@ export class UpdateRewardDto {
   @IsString()
   @IsNotEmpty({ message: 'Nama hadiah wajib diisi' })
   @MaxLength(120, { message: 'Nama hadiah maksimal 120 karakter' })
+  @TanpaTandaKurung()
   name?: string;
 
   @IsOptional()

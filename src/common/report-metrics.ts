@@ -1,4 +1,5 @@
 import type { Prisma } from '@green-community/database';
+import { ilikeEquals } from './teks-like';
 
 /**
  * C11/C16/UD02/UD24 (semangat K6): satu definisi angka untuk Dashboard dan Laporan admin, supaya kartu yang menyebut hal yang sama
@@ -18,9 +19,7 @@ export const COUNTED_KOMUNITAS = { deletedAt: null, suspendedAt: null, verificat
  * Tanpa `regionScope` hasilnya persis `COUNTED_KOMUNITAS`.
  */
 export function countedKomunitas(regionScope?: string | null, komunitasId?: string | null): Prisma.KomunitasWhereInput {
-  const base: Prisma.KomunitasWhereInput = regionScope
-    ? { ...COUNTED_KOMUNITAS, kecamatan: { equals: regionScope, mode: 'insensitive' } }
-    : COUNTED_KOMUNITAS;
+  const base: Prisma.KomunitasWhereInput = regionScope ? { ...COUNTED_KOMUNITAS, kecamatan: ilikeEquals(regionScope) } : COUNTED_KOMUNITAS;
   // Admin A1: filter satu komunitas (opsional); tetap di dalam himpunan yang dihitung dan pagar wilayah.
   return komunitasId ? { ...base, id: komunitasId } : base;
 }

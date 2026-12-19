@@ -1,12 +1,14 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { NormalizeEmail } from '../../common/email';
-import { IsPhoneId, Trim } from '../../common/validation';
+import { IsPhoneId, Trim, TanpaTandaKurung } from '../../common/validation';
+import { SandiBaru } from '../../common/sandi';
 
 export class RegisterDto {
   @Trim()
   @IsString()
   @IsNotEmpty({ message: 'Nama wajib diisi' })
   @MaxLength(120)
+  @TanpaTandaKurung()
   name!: string;
 
   @NormalizeEmail()
@@ -19,7 +21,6 @@ export class RegisterDto {
   @IsPhoneId()
   phone?: string;
 
-  @IsString()
-  @MinLength(6)
+  @SandiBaru()
   password!: string;
 }

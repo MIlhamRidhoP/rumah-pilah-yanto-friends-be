@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Min, Max } from 'class-validator';
 
 const MODERATION_STATUSES = ['PENDING', 'APPROVED', 'REMOVED'] as const;
 const SORT_FIELDS = ['status', 'createdAt', 'commentCount'] as const;
@@ -30,11 +30,13 @@ export class ListPostsAdminQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100000)
   page?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   pageSize?: number;
 }

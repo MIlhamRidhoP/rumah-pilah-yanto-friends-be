@@ -96,10 +96,10 @@ describe('Perbaikan 3: setoran dan poin', () => {
 
   // ---------------- D06: berat total diturunkan server dari baris ----------------
   describe('D06 berat total dari baris', () => {
-    it('totalWeightKg_klien_diabaikan_berat_dari_baris_KG', async () => {
+    it('berat_tersimpan_dari_baris_KG_dan_total_klien_harus_cocok', async () => {
       const s = await scenario();
       const r = await rules();
-      const res = await record(s, [{ catalogItemId: s.item.id, qty: 1, uom: 'KG', unitPrice: 3000 }], 50000);
+      const res = await record(s, [{ catalogItemId: s.item.id, qty: 1, uom: 'KG', unitPrice: 3000 }], 1);
       assert.equal(res.status, 'VERIFIED');
       assert.equal(Number((await stored(res.id)).totalWeightKg), 1);
       assert.equal(await earnSum(res.id), depositPoints(1, r));
@@ -146,7 +146,7 @@ describe('Perbaikan 3: setoran dan poin', () => {
       const res = await record(s, [{ catalogItemId: s.item.id, qty: 1, uom: 'KG', unitPrice: 3000 }], 1);
       await waste.service.correctByStaff(
         res.id,
-        { totalWeightKg: 9999, lines: [line({ catalogItemId: s.item.id, qty: 2, uom: 'KG', unitPrice: 3000 })] } as never,
+        { totalWeightKg: 2, lines: [line({ catalogItemId: s.item.id, qty: 2, uom: 'KG', unitPrice: 3000 })] } as never,
         s.pengurusAuth
       );
       await waste.settle();
@@ -158,7 +158,7 @@ describe('Perbaikan 3: setoran dan poin', () => {
       const self = await waste.service.createSelfReport(
         {
           komunitasId: s.komunitas.id,
-          totalWeightKg: 777,
+          totalWeightKg: 4.5,
           lines: [
             line({ catalogItemId: s.pcsItem.id, qty: 4, uom: 'PCS', unitPrice: 500 }),
             line({ catalogItemId: s.item.id, qty: 0.5, uom: 'KG', unitPrice: 3000 })
@@ -170,7 +170,7 @@ describe('Perbaikan 3: setoran dan poin', () => {
       assert.equal(Number((await stored(self.id)).totalWeightKg), 0.5);
       await waste.service.updateSelfReport(
         self.id,
-        { totalWeightKg: 888, lines: [line({ catalogItemId: s.item.id, qty: 1.25, uom: 'KG', unitPrice: 3000 })] } as never,
+        { totalWeightKg: 1.25, lines: [line({ catalogItemId: s.item.id, qty: 1.25, uom: 'KG', unitPrice: 3000 })] } as never,
         s.anggotaAuth
       );
       assert.equal(Number((await stored(self.id)).totalWeightKg), 1.25);
@@ -269,10 +269,13 @@ describe('Perbaikan 3: setoran dan poin', () => {
       const res = await record(s, [{ catalogItemId: s.item.id, qty: 1, uom: 'KG', unitPrice: 3000 }], 1);
       assert.equal(await earnSum(res.id), depositPoints(1, r));
       const body = { totalWeightKg: 3, lines: [line({ catalogItemId: s.item.id, qty: 3, uom: 'KG', unitPrice: 3000 })] } as never;
-      await Promise.all([
+      // Koreksi tanpa perubahan kini 400 ("Tidak ada perubahan"): satu menang, satu ditolak; poin tetap satu koreksi.
+      const hasil = await Promise.allSettled([
         waste.service.correctByStaff(res.id, body, s.pengurusAuth),
         waste.service.correctByStaff(res.id, body, s.pengurusAuth)
       ]);
+      assert.equal(hasil.filter((h) => h.status === 'fulfilled').length, 1);
+      assert.equal(hasil.filter((h) => h.status === 'rejected' && /Tidak ada perubahan/.test(String(h.reason?.message))).length, 1);
       await waste.settle();
       assert.equal(await earnSum(res.id), depositPoints(3, r));
       assert.equal(await assertChain(s.anggota.id), depositPoints(3, r));
@@ -287,9 +290,9 @@ describe('Perbaikan 3: setoran dan poin', () => {
       await waste.service.correctByStaff(res.id, body, s.pengurusAuth);
       await waste.settle();
       const rowsBefore = (await ledgerOf(s.anggota.id)).length;
-      const second = await waste.service.correctByStaff(res.id, body, s.pengurusAuth);
+      assert.equal((await waste.service.previewCorrection(res.id, body, s.pengurusAuth)).tanpaPerubahan, true);
+      await assert.rejects(() => waste.service.correctByStaff(res.id, body, s.pengurusAuth), /Tidak ada perubahan/);
       await waste.settle();
-      assert.equal(second.pointsAwarded, depositPoints(2, r));
       assert.equal((await ledgerOf(s.anggota.id)).length, rowsBefore, 'tidak ada baris ledger baru');
       assert.equal(
         await prisma.auditLog.count({ where: { entityId: res.id, action: 'WASTE_TRANSACTION_CORRECTED' } }),

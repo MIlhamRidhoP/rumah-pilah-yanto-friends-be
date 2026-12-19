@@ -3,6 +3,7 @@ import type { PointRules } from '@green-community/types';
 import { isSuperAdmin } from '../common/super-admin';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdatePointRulesDto } from './dto/update-point-rules.dto';
+import { ulangBilaBentrokUnik } from '../common/retry-unik';
 
 const RULES_ID = 'default';
 
@@ -15,7 +16,8 @@ const toRules = (r: { pointsPerKg: number; keaktifanPoints: number; eventPoints:
 
 /** Points a deposit earns: a flat rate per kg, regardless of material or price, plus the flat "keaktifan" bonus. */
 export const depositPoints = (weightKg: number, rules: Pick<PointRules, 'pointsPerKg' | 'keaktifanPoints'>): number =>
-  Math.round(weightKg * rules.pointsPerKg) + rules.keaktifanPoints;
+  // Setoran tanpa berat tidak mendapat poin apa pun, termasuk bonus keaktifan (B-3).
+  weightKg > 0 ? Math.round(weightKg * rules.pointsPerKg) + rules.keaktifanPoints : 0;
 
 @Injectable()
 export class PointRulesService {
@@ -23,7 +25,9 @@ export class PointRulesService {
 
   /** The platform's current rules; the single row is created with the defaults on first read if the seed is missing. */
   async get(): Promise<PointRules> {
-    const row = await this.prisma.pointRule.upsert({ where: { id: RULES_ID }, update: {}, create: { id: RULES_ID } });
+    const row = await ulangBilaBentrokUnik(() =>
+      this.prisma.pointRule.upsert({ where: { id: RULES_ID }, update: {}, create: { id: RULES_ID } })
+    );
     return toRules(row);
   }
 
@@ -36,7 +40,9 @@ export class PointRulesService {
     const reason = dto.reason?.trim() || undefined;
     const before = await this.prisma.pointRule.findUnique({ where: { id: RULES_ID } });
     const data = { pointsPerKg: dto.pointsPerKg, keaktifanPoints: dto.keaktifanPoints, eventPoints: dto.eventPoints, updatedById: actorId };
-    const row = await this.prisma.pointRule.upsert({ where: { id: RULES_ID }, update: data, create: { id: RULES_ID, ...data } });
+    const row = await ulangBilaBentrokUnik(() =>
+      this.prisma.pointRule.upsert({ where: { id: RULES_ID }, update: data, create: { id: RULES_ID, ...data } })
+    );
     await this.prisma.auditLog.create({
       data: {
         actorId,

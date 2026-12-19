@@ -1,4 +1,4 @@
-import { IsArray, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class CreatePostDto {
   @IsOptional()
@@ -7,10 +7,13 @@ export class CreatePostDto {
 
   @IsString()
   @MinLength(1)
+  @MaxLength(5000, { message: 'Isi postingan maksimal 5000 karakter' })
   content!: string;
 
+  // K1: maksimal 4; keaslian URL (milik sistem) diperiksa di CommunityFeedService.assertMediaUrls.
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(4, { message: 'Maksimal 4 foto per postingan' })
   @IsString({ each: true })
   mediaUrls?: string[];
 

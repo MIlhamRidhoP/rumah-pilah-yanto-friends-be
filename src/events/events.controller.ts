@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, UseGuard
 import type { Response } from 'express';
 import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { parseExportFormat, sendExportFile } from '../common/export-file';
 import { EventAdminReasonDto } from './dto/admin-reason.dto';
@@ -37,22 +38,30 @@ export class EventsController {
   }
 
   // Lingkup ditegakkan di service: event global hanya Admin, event komunitas Pengurus komunitas itu (atau Admin sewilayah).
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola event' })
   @Post()
   create(@Body() dto: CreateEventDto, @CurrentUser() user: AuthUser) {
     return this.eventsService.create(dto, user.id, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola event' })
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateEventDto, @CurrentUser() user: AuthUser) {
     return this.eventsService.update(id, dto, user.id, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola event' })
   @Delete(':id')
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser, @Body() dto?: EventAdminReasonDto, @Query('reason') reasonQuery?: string) {
     return this.eventsService.remove(id, user.id, user, dto?.reason ?? reasonQuery);
   }
 
   // Batalkan event (alasan wajib): Pengurus komunitas event itu atau Admin sesuai lingkup; ditegakkan di service.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola event' })
   @Post(':id/cancel')
   cancel(@Param('id') id: string, @Body() dto: CancelEventDto, @CurrentUser() user: AuthUser) {
     return this.eventsService.cancel(id, dto.reason, user);
@@ -69,6 +78,8 @@ export class EventsController {
   }
 
   // Keputusan tim No. 37: pengurus komunitas peserta atau admin global menandai peserta memenuhi syarat poin event.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola event' })
   @Patch(':id/participants/:participantId/qualification')
   setParticipantQualification(
     @Param('id') id: string,
@@ -81,6 +92,8 @@ export class EventsController {
 
   // Bagikan poin ke peserta yang dicentang hadir (sekali per event). Admin sesuai wilayah, atau Pengurus komunitas event yang dibuat
   // Pengurus; ditegakkan di service (anggota/Petugas/Pengurus komunitas lain 403).
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat membagikan poin event' })
   @Post(':id/award-points')
   awardPoints(@Param('id') id: string, @CurrentUser() user: AuthUser, @Body() dto?: EventAdminReasonDto) {
     return this.eventsService.awardPoints(id, user.id, user, dto?.reason);

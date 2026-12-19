@@ -507,6 +507,8 @@ describe('Keputusan kelompok Developer', () => {
           (err: { status?: number }) => err.status === 403
         );
 
+        // L7 (audit 17 Des): kehadiran dan poin hanya setelah event mulai.
+        await prisma.event.update({ where: { id: ev.id }, data: { startsAt: new Date(Date.now() - 60_000) } });
         // Belum ada peserta memenuhi syarat -> awardPoints ditolak 400.
         await assert.rejects(
           eventsSvc.awardPoints(ev.id),

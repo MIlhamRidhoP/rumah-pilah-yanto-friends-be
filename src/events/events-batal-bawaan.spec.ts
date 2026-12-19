@@ -92,7 +92,7 @@ describe('event: yang perlu dibawa, penyelenggara, narahubung, avatar peserta', 
     assert.equal(e.createdById, s.pengurus.id);
     const d = (await service.detail(e.id, s.a.auth)) as Detail;
     assert.deepEqual(d.bringList, ['Sarung tangan', 'Botol minum', 'Alas kaki nyaman']);
-    const list = await service.list({ komunitasId: s.k.id }, s.a.auth);
+    const list = await service.list({ komunitasId: s.k.id, scope: 'KOMUNITAS' }, s.a.auth);
     const item = list.items.find((i) => i.id === e.id)!;
     assert.deepEqual(item.bringList, ['Sarung tangan', 'Botol minum', 'Alas kaki nyaman']);
 
@@ -156,7 +156,7 @@ describe('event: yang perlu dibawa, penyelenggara, narahubung, avatar peserta', 
     const json = JSON.stringify(d);
     for (const bocor of ['Aulia', 'Hartono', 'Lestari']) assert.ok(!json.includes(bocor), `bocor: ${bocor}`);
     assert.ok(!('participants' in d));
-    const item = (await service.list({ komunitasId: s.k.id }, s.a.auth)).items.find((i) => i.id === e.id)!;
+    const item = (await service.list({ komunitasId: s.k.id, scope: 'KOMUNITAS' }, s.a.auth)).items.find((i) => i.id === e.id)!;
     assert.equal(item.participantPreview.length, 3);
     assert.ok(item.participantPreview.every((p) => Object.keys(p).sort().join() === 'firstName,initial'));
   });

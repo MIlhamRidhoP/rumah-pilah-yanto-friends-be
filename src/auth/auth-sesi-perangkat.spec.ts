@@ -158,7 +158,7 @@ describe('Sesi perangkat (Pengurus tahap 4)', () => {
   it('DTO ganti sandi: pesan sandi lemah/kosong berbahasa Indonesia', async () => {
     const msgs = async (plain: Record<string, unknown>) =>
       (await validate(plainToInstance(ChangePasswordDto, plain))).flatMap((e) => Object.values(e.constraints ?? {}));
-    assert.ok((await msgs({ currentPassword: 'x', newPassword: '123' })).includes('Kata sandi baru minimal 6 karakter'));
+    assert.ok((await msgs({ currentPassword: 'x', newPassword: '123' })).includes('Kata sandi minimal 8 karakter'));
     assert.ok((await msgs({ currentPassword: '', newPassword: 'abcdef' })).includes('Kata sandi saat ini wajib diisi'));
   });
 });

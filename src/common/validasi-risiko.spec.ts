@@ -111,7 +111,7 @@ describe('D21: teks, telepon, koordinat, dan URL divalidasi di BE', () => {
       contactName: 'Ibu Sari',
       contactPhone: '0812-3456-7890',
       email: 'sari@contoh.test',
-      password: 'password123',
+      password: 'Sampah#Bandung9',
       facilities: ['PLASTIK']
     };
     assert.deepEqual(await errorsOf(RegisterKomunitasDto, valid), []);

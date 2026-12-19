@@ -9,7 +9,7 @@ import { JwtService } from '@nestjs/jwt';
 import { verifyPassword } from '@green-community/database';
 import type { PrismaService } from '../prisma/prisma.service';
 import { cleanupFixtures, createTestPrisma, fakeConfig, makeUser } from '../savings/test-support';
-import { OTP_MAX_ATTEMPTS, OTP_MAX_FAILED_PER_HOUR } from './auth.constants';
+import { OTP_MAX_ATTEMPTS, OTP_MAX_FAILED_PER_HOUR, OTP_REQUEST_MAX_PER_HOUR } from './auth.constants';
 import { AuthService } from './auth.service';
 
 let prisma: PrismaService;
@@ -119,21 +119,78 @@ describe('A05: OTP lupa sandi', () => {
     await assert.rejects(service.verifyOtp(user.email, first), UnauthorizedException, 'kode pertama tetap batal');
   });
 
+  // K6 (audit 17 Des): OTP lama yang dihabiskan percobaannya (siapa pun yang menebak) tidak mengunci reset sandi pemilik akun; OTP baru
+  // mulai dari hitungan percobaan 0. Batas per jam (OTP_MAX_FAILED_PER_HOUR) dan batas penerbitan (3 per jam) tetap berlaku.
+  it('otp_baru_mereset_hitungan_percobaan_per_otp_setelah_otp_lama_habis', async () => {
+    const user = await makeUser(prisma);
+    await service.requestPasswordReset(user.email);
+    const lama = lastOtp('reset', user.email);
+    for (let i = 0; i < OTP_MAX_ATTEMPTS; i += 1) {
+      await assert.rejects(service.verifyOtp(user.email, wrongOf(lama)), UnauthorizedException);
+    }
+    await assert.rejects(service.verifyOtp(user.email, lama), UnauthorizedException, 'OTP lama terkunci walau kodenya benar');
+    await service.requestPasswordReset(user.email);
+    const baru = lastOtp('reset', user.email);
+    assert.notEqual(baru, lama, 'prasyarat: dua kode berbeda');
+    const row = await prisma.passwordResetOtp.findFirstOrThrow({ where: { userId: user.id, consumedAt: null } });
+    assert.equal(row.attempts, 0, 'OTP baru mulai dari 0 percobaan');
+    assert.ok((await service.verifyOtp(user.email, baru)).resetToken, 'OTP baru yang benar diterima');
+  });
+
+  it('penerbitan_otp_tetap_dibatasi_per_jam', async () => {
+    const user = await makeUser(prisma);
+    for (let i = 0; i < OTP_REQUEST_MAX_PER_HOUR + 2; i += 1) await service.requestPasswordReset(user.email);
+    assert.equal(await prisma.passwordResetOtp.count({ where: { userId: user.id } }), OTP_REQUEST_MAX_PER_HOUR);
+  });
+
   it('total_percobaan_salah_per_akun_per_jam_dibatasi_lintas_kode', async () => {
     const user = await makeUser(prisma);
-    let otp = '';
-    let failures = 0;
-    while (failures < OTP_MAX_FAILED_PER_HOUR) {
-      await service.requestPasswordReset(user.email);
-      otp = lastOtp('reset', user.email);
-      for (let i = 0; i < OTP_MAX_ATTEMPTS - 1 && failures < OTP_MAX_FAILED_PER_HOUR; i += 1) {
-        await assert.rejects(service.verifyOtp(user.email, wrongOf(otp)), UnauthorizedException);
-        failures += 1;
-      }
+    await service.requestPasswordReset(user.email);
+    const otp = lastOtp('reset', user.email);
+    // Riwayat kode lama (hangus) dengan total salah pas 29: kode baru yang benar masih diterima (batas akun-total = 30, B-5).
+    await prisma.passwordResetOtp.createMany({
+      data: [5, 5, 5, 5, 5, 4].map((attempts) => ({
+        userId: user.id,
+        otpHash: 'x',
+        expiresAt: new Date(Date.now() + 60_000),
+        attempts,
+        consumedAt: new Date()
+      }))
+    });
+    assert.equal(OTP_MAX_FAILED_PER_HOUR, 30);
+    const ok = await service.verifyOtp(user.email, otp);
+    assert.ok(ok.resetToken);
+    // Total 30: kode yang benar pun ditolak.
+    const user2 = await makeUser(prisma);
+    await service.requestPasswordReset(user2.email);
+    const otp2 = lastOtp('reset', user2.email);
+    await prisma.passwordResetOtp.createMany({
+      data: [5, 5, 5, 5, 5, 5].map((attempts) => ({
+        userId: user2.id,
+        otpHash: 'x',
+        expiresAt: new Date(Date.now() + 60_000),
+        attempts,
+        consumedAt: new Date()
+      }))
+    });
+    await assert.rejects(service.verifyOtp(user2.email, otp2), UnauthorizedException);
+  });
+
+  it('b5_batas_per_ip_tidak_menghanguskan_otp_korban_dan_ip_lain_tetap_bisa', async () => {
+    const korban = await makeUser(prisma);
+    await service.requestPasswordReset(korban.email);
+    const otp = lastOtp('reset', korban.email);
+    // Penyerang dari satu IP: hanya OTP_MAX_ATTEMPTS-1 salah yang menyentuh hitungan kode, sisanya ditolak tanpa menyentuhnya.
+    for (let i = 0; i < OTP_MAX_ATTEMPTS + 5; i += 1) {
+      await assert.rejects(service.verifyOtp(korban.email, wrongOf(otp), '203.0.113.9'), UnauthorizedException);
     }
-    // Tiap kode baru dipakai salah (jatah per kode - 1) kali, jadi batas per kode tidak pernah tercapai; kode terakhir yang masih
-    // segar dan benar pun harus ditolak setelah batas per akun tercapai.
-    await assert.rejects(service.verifyOtp(user.email, otp), UnauthorizedException);
+    const row = await prisma.passwordResetOtp.findFirstOrThrow({ where: { userId: korban.id } });
+    assert.equal(row.attempts, OTP_MAX_ATTEMPTS - 1, 'kode korban belum hangus (tersisa 1 jatah)');
+    assert.equal(row.consumedAt, null);
+    // IP penyerang terkunci juga untuk kode yang benar; IP korban sendiri tetap bisa.
+    await assert.rejects(service.verifyOtp(korban.email, otp, '203.0.113.9'), UnauthorizedException);
+    const { resetToken } = await service.verifyOtp(korban.email, otp, '198.51.100.7');
+    assert.ok(resetToken);
   });
 });
 
@@ -165,19 +222,33 @@ describe('A05: OTP verifikasi email', () => {
 
   it('total_percobaan_salah_per_akun_per_jam_dibatasi_lintas_kode', async () => {
     const user = await makeUser(prisma);
-    let otp = '';
-    let failures = 0;
-    while (failures < OTP_MAX_FAILED_PER_HOUR) {
-      await service.resendVerification(user.email);
-      otp = lastOtp('verify', user.email);
-      for (let i = 0; i < OTP_MAX_ATTEMPTS - 1 && failures < OTP_MAX_FAILED_PER_HOUR; i += 1) {
-        await assert.rejects(service.verifyEmail(user.email, wrongOf(otp)), UnauthorizedException);
-        failures += 1;
-      }
-    }
+    await service.resendVerification(user.email);
+    const otp = lastOtp('verify', user.email);
+    await prisma.emailVerificationOtp.createMany({
+      data: [5, 5, 5, 5, 5, 5].map((attempts) => ({
+        userId: user.id,
+        otpHash: 'x',
+        expiresAt: new Date(Date.now() + 60_000),
+        attempts,
+        consumedAt: new Date()
+      }))
+    });
     await assert.rejects(service.verifyEmail(user.email, otp), UnauthorizedException);
     const fresh = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     assert.equal(fresh.emailVerifiedAt, null, 'email tetap belum terverifikasi');
+  });
+
+  it('b5_batas_per_ip_verifikasi_email', async () => {
+    const korban = await makeUser(prisma);
+    await service.issueEmailVerificationOtp(korban.id, korban.email);
+    const otp = lastOtp('verify', korban.email);
+    for (let i = 0; i < OTP_MAX_ATTEMPTS + 3; i += 1) {
+      await assert.rejects(service.verifyEmail(korban.email, wrongOf(otp), '203.0.113.20'), UnauthorizedException);
+    }
+    const row = await prisma.emailVerificationOtp.findFirstOrThrow({ where: { userId: korban.id } });
+    assert.equal(row.attempts, OTP_MAX_ATTEMPTS - 1);
+    const ok = await service.verifyEmail(korban.email, otp, '198.51.100.8');
+    assert.ok(ok.tokens);
   });
 });
 

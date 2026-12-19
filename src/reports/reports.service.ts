@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { komunitasInRegion, regionScopeForActor } from '../common/admin-wilayah';
+import { parseTanggalQuery } from '../common/query-validasi';
 import type { Prisma } from '@green-community/database';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -14,6 +15,7 @@ import {
   round2,
   startOfMonthWib
 } from '../common/report-metrics';
+import { ilikeEquals } from '../common/teks-like';
 
 type Granularity = 'day' | 'week' | 'month';
 
@@ -38,11 +40,13 @@ function periodKey(date: Date, granularity: Granularity): string {
 
 /** Rentang opsional dari query (tanpa parameter = sepanjang waktu, perilaku lama). */
 function toRange(dateFrom?: string, dateTo?: string): DateRange {
-  return { from: dateFrom ? new Date(dateFrom) : undefined, to: dateTo ? new Date(dateTo) : undefined };
+  return {
+    from: dateFrom ? parseTanggalQuery(dateFrom, 'dateFrom') : undefined,
+    to: dateTo ? parseTanggalQuery(dateTo, 'dateTo') : undefined
+  };
 }
 
 const DAY_MS = 86_400_000;
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Admin A1 (C4): opsi tambahan ringkasan/tren/jenis: satu komunitas dan perbandingan dengan periode sebelumnya. */
 export interface ReportOpts {
@@ -73,8 +77,8 @@ export function parseReportRange(
   dateTo?: string,
   now = new Date()
 ): { from: Date; to: Date; previous: { from: Date; to: Date } } {
-  const to = dateTo ? new Date(DATE_ONLY.test(dateTo) ? `${dateTo}T23:59:59.999Z` : dateTo) : now;
-  const from = dateFrom ? new Date(dateFrom) : new Date(to.getTime() - 30 * DAY_MS);
+  const to = dateTo ? parseTanggalQuery(dateTo, 'dateTo', true) : now;
+  const from = dateFrom ? parseTanggalQuery(dateFrom, 'dateFrom') : new Date(to.getTime() - 30 * DAY_MS);
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new BadRequestException('Tanggal tidak valid');
   if (from > to) throw new BadRequestException('dateFrom tidak boleh melewati dateTo');
   const len = to.getTime() - from.getTime();
@@ -124,8 +128,8 @@ export class ReportsService {
     const region = await regionScopeForActor(this.prisma, actorId);
     await this.assertKomunitasScope(region, opts.komunitasId);
     const compare = parseCompare(opts.compare);
-    const from = dateFrom ? new Date(dateFrom) : new Date(Date.now() - 30 * 86400000);
-    const to = dateTo ? new Date(dateTo) : new Date();
+    const from = dateFrom ? parseTanggalQuery(dateFrom, 'dateFrom') : new Date(Date.now() - 30 * 86400000);
+    const to = dateTo ? parseTanggalQuery(dateTo, 'dateTo') : new Date();
     const current = await this.summaryFor({ from, to }, region, opts.komunitasId);
     const base = { dateFrom: from.toISOString(), dateTo: to.toISOString(), ...current };
     if (!compare) return base;
@@ -229,7 +233,7 @@ export class ReportsService {
           ...(region || komunitasId
             ? {
                 komunitas: {
-                  ...(region ? { kecamatan: { equals: region, mode: 'insensitive' as const } } : {}),
+                  ...(region ? { kecamatan: ilikeEquals(region) } : {}),
                   ...(komunitasId ? { id: komunitasId } : {})
                 }
               }

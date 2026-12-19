@@ -3,6 +3,7 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { Prisma } from '@green-community/database';
 import type { AuthUser, PaginatedData, PointsBalance, PointsLedgerEntrySummary } from '@green-community/types';
 import { PrismaService } from '../prisma/prisma.service';
+import { membershipsUntukBaca } from '../common/membership-baca';
 import { assertAdminRegionForKomunitas } from '../common/super-admin';
 import type { PointsEarnEvent } from './points-wallet.types';
 
@@ -23,7 +24,8 @@ export class PointsWalletService {
       if (target) await assertAdminRegionForKomunitas(this.prisma, user, target.komunitasId);
       return;
     }
-    if (user.memberships.some((m) => m.membershipId === membershipId)) return;
+    // Keanggotaan nonaktif tetap boleh membaca poinnya sendiri (keputusan 3a).
+    if (membershipsUntukBaca(user).some((m) => m.membershipId === membershipId)) return;
 
     const membership = await this.prisma.komunitasMembership.findUnique({ where: { id: membershipId } });
     if (!membership) throw new NotFoundException('Membership tidak ditemukan');

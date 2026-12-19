@@ -3,6 +3,7 @@ import { Prisma, UnitOfMeasure, WasteCatalogCategory } from '@green-community/da
 import type { AuthUser } from '@green-community/types';
 import { adminRegionScopeFilter, isSuperAdmin } from '../common/super-admin';
 import { PrismaService } from '../prisma/prisma.service';
+import { ilikeEquals } from '../common/teks-like';
 
 /** Maksimal baris data per impor CSV katalog acuan. */
 export const CATALOG_IMPORT_MAX_ROWS = 1000;
@@ -96,12 +97,12 @@ export class WasteCatalogAdminService {
     const reference =
       base.komunitasId === null
         ? base
-        : await this.prisma.wasteCatalogItem.findFirst({ where: { komunitasId: null, sku: { equals: base.sku, mode: 'insensitive' } } });
+        : await this.prisma.wasteCatalogItem.findFirst({ where: { komunitasId: null, sku: ilikeEquals(base.sku) } });
     const rows = await this.prisma.wasteCatalogItem.findMany({
       where: {
         komunitasId: { not: null },
-        OR: [{ sku: { equals: base.sku, mode: 'insensitive' } }, { name: { equals: base.name, mode: 'insensitive' } }],
-        ...(regionScope ? { komunitas: { kecamatan: { equals: regionScope, mode: 'insensitive' as const } } } : {})
+        OR: [{ sku: ilikeEquals(base.sku) }, { name: ilikeEquals(base.name) }],
+        ...(regionScope ? { komunitas: { kecamatan: ilikeEquals(regionScope) } } : {})
       },
       include: {
         komunitas: { select: { id: true, name: true } },

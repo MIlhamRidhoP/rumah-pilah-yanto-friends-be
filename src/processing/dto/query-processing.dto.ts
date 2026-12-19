@@ -26,6 +26,7 @@ export class QueryProcessingRecordsDto {
   @Type(() => Number)
   @IsInt({ message: 'page harus bilangan bulat' })
   @Min(1)
+  @Max(100000)
   page?: number;
 
   @IsOptional()

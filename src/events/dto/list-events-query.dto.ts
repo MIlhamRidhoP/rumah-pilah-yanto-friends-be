@@ -1,4 +1,4 @@
-import { Transform } from 'class-transformer';
+import { QueryHalaman, QueryUkuran } from '../../common/query-validasi';
 import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class ListEventsQueryDto {
@@ -17,11 +17,9 @@ export class ListEventsQueryDto {
   @MaxLength(64)
   komunitasId?: string;
 
-  @IsOptional()
-  @Transform(({ value }) => Number(value))
+  @QueryHalaman()
   page?: number;
 
-  @IsOptional()
-  @Transform(({ value }) => Number(value))
+  @QueryUkuran(100)
   pageSize?: number;
 }

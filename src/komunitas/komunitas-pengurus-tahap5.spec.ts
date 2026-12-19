@@ -147,7 +147,10 @@ describe('Pengurus tahap 5', () => {
       const made = await catalog.create({ komunitasId: k.id, sku: `${sku}-y`, name: 'Y', category: ok, uom: 'KG' } as never, pengurus.auth);
       assert.equal(made.category, ok);
       const admin = authUser((await makeUser(prisma)).id, [], 'SUPER_ADMIN');
-      const adminMade = await catalog.create({ komunitasId: k.id, sku: `${sku}-z`, name: 'Z', category: bad, uom: 'KG' } as never, admin);
+      const adminMade = await catalog.create(
+        { komunitasId: k.id, sku: `${sku}-z`, name: 'Z', category: bad, uom: 'KG', reason: 'Uji kategori admin' } as never,
+        admin
+      );
       assert.equal(adminMade.category, bad);
     });
 

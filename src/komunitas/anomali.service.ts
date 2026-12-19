@@ -5,6 +5,7 @@ import { FLAG_THRESHOLD, ROUNDING_RP } from '../cash-settlements/cash-settlement
 import { PrismaService } from '../prisma/prisma.service';
 import { effectiveAnomalyRules, loadGlobalAnomalyRules } from './anomali-rules';
 import { dayIndexToKey, endOfWibDay, parseWibDay, REKAP_MAKS_HARI, startOfWibDay, wibDayIndex } from './rekap.service';
+import { ulangBilaBentrokUnik } from '../common/retry-unik';
 
 /**
  * Aturan anomali (keputusan pemilik 11 Des No. 16; tahap 5b menambah SELISIH_PENYELESAIAN dan KODE_TIDAK_DI_KATALOG).
@@ -872,28 +873,40 @@ export class AnomaliService {
       }
     }
     await this.assertRefInKomunitas(komunitasId, input.kind, refId);
-    const saved = await this.prisma.$transaction(async (tx) => {
-      const row = await tx.anomalyReview.upsert({
-        where: { komunitasId_kind_refId: { komunitasId, kind: input.kind, refId } },
-        create: { komunitasId, kind: input.kind, refId, reviewedById: actorId, note, action, reason, reasonText, reviewedByAdmin: byAdmin },
-        update: { reviewedById: actorId, reviewedAt: new Date(), note, action, reason, reasonText, reviewedByAdmin: byAdmin },
-        include: { reviewedBy: { select: { name: true } } }
-      });
-      await tx.auditLog.create({
-        data: {
-          actorId,
-          action: action === 'DISMISSED' ? 'ANOMALY_DISMISSED' : 'ANOMALY_REVIEWED',
-          entityType: 'AnomalyReview',
-          entityId: row.id,
-          komunitasId,
-          diff: {
-            ...(action === 'DISMISSED' ? { kind: input.kind, refId, note, reason, reasonText } : { kind: input.kind, refId, note }),
-            ...(byAdmin ? { byAdmin: true } : {})
+    const saved = await ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        const row = await tx.anomalyReview.upsert({
+          where: { komunitasId_kind_refId: { komunitasId, kind: input.kind, refId } },
+          create: {
+            komunitasId,
+            kind: input.kind,
+            refId,
+            reviewedById: actorId,
+            note,
+            action,
+            reason,
+            reasonText,
+            reviewedByAdmin: byAdmin
+          },
+          update: { reviewedById: actorId, reviewedAt: new Date(), note, action, reason, reasonText, reviewedByAdmin: byAdmin },
+          include: { reviewedBy: { select: { name: true } } }
+        });
+        await tx.auditLog.create({
+          data: {
+            actorId,
+            action: action === 'DISMISSED' ? 'ANOMALY_DISMISSED' : 'ANOMALY_REVIEWED',
+            entityType: 'AnomalyReview',
+            entityId: row.id,
+            komunitasId,
+            diff: {
+              ...(action === 'DISMISSED' ? { kind: input.kind, refId, note, reason, reasonText } : { kind: input.kind, refId, note }),
+              ...(byAdmin ? { byAdmin: true } : {})
+            }
           }
-        }
-      });
-      return row;
-    });
+        });
+        return row;
+      })
+    );
     return {
       id: `${saved.kind}:${saved.refId}`,
       kind: saved.kind,

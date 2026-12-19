@@ -107,6 +107,23 @@ describe('pembatas laju jalur auth', () => {
     assert.equal(await post('/auth/register'), 201, 'daftar belum terkena batas login');
   });
 
+  // L15: penghitung login per (IP + email): ganti akun sah dari satu IP tidak ikut terkunci, tebak sandi satu akun tetap dibatasi.
+  it('login_dihitung_per_ip_dan_email_akun_lain_tidak_ikut_429', async () => {
+    const login = (email: string) =>
+      fetch(`${base}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email })
+      }).then((r) => r.status);
+    const a: number[] = [];
+    for (let i = 0; i < AUTH_THROTTLE.login.limit + 2; i += 1) a.push(await login('akun-a@example.test'));
+    assert.deepEqual(a.slice(-2), [429, 429], `akun A terkena batas (${a.join(',')})`);
+    for (const email of ['akun-b@example.test', 'akun-c@example.test', 'akun-d@example.test']) {
+      assert.equal(await login(email), 201, `${email} tidak ikut terkena batas akun A`);
+    }
+    assert.equal(await login('AKUN-A@example.test'), 429, 'huruf besar tidak menghindari batas');
+  });
+
   // RGA02: pesan 429 berbahasa Indonesia dan menyebut lama menunggu, bukan "ThrottlerException: Too Many Requests".
   it('pesan_429_berbahasa_indonesia', async () => {
     let res: Response | null = null;

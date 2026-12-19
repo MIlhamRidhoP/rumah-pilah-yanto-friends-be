@@ -1,7 +1,8 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { ChangeOrderStatusDto, CreateDirectOrderDto, CreateOrderDto } from './dto/order.dto';
 import { AdjustStockDto, CreateProductDto, CreateProductFromProcessingDto, UpdateProductDto } from './dto/product.dto';
@@ -14,6 +15,10 @@ import {
 } from './dto/queries.dto';
 import { MarketOrdersService } from './market-orders.service';
 import { MarketProductsService } from './market-products.service';
+import { MARKET_WRITE_THROTTLE_LIMIT, MARKET_WRITE_THROTTLE_TTL_MS } from './market-throttle';
+
+/** Batas tulis Pasar ditulis eksplisit per rute: opsi bawaan `ThrottlerModule` global bisa milik modul lain (lihat knowledge-public.controller). */
+const BATAS_TULIS_PASAR = { default: { limit: MARKET_WRITE_THROTTLE_LIMIT, ttl: MARKET_WRITE_THROTTLE_TTL_MS } };
 
 /**
  * Pasar. Semua rute butuh login; hak diperiksa di service dari keanggotaan AKTIF pengguna (admin global tidak diloloskan).
@@ -46,6 +51,7 @@ export class MarketController {
   }
 
   @UseGuards(ThrottlerGuard)
+  @Throttle(BATAS_TULIS_PASAR)
   @Post('komunitas/:komunitasId/orders')
   createOrder(@Param('komunitasId') komunitasId: string, @Body() dto: CreateOrderDto, @CurrentUser() user: AuthUser) {
     return this.orders.create(user, komunitasId, dto);
@@ -63,6 +69,7 @@ export class MarketController {
   }
 
   @UseGuards(ThrottlerGuard)
+  @Throttle(BATAS_TULIS_PASAR)
   @Patch('orders/:id/status')
   changeStatus(@Param('id') id: string, @Body() dto: ChangeOrderStatusDto, @CurrentUser() user: AuthUser) {
     return this.orders.changeStatus(user, id, dto);
@@ -96,12 +103,16 @@ export class MarketController {
     return this.products.manageOne(user, komunitasId, id);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: false, pesan: 'Hanya Pengurus komunitas ini yang dapat mengelola Pasar' })
   @Post('komunitas/:komunitasId/manage/products')
   createProduct(@Param('komunitasId') komunitasId: string, @Body() dto: CreateProductDto, @CurrentUser() user: AuthUser) {
     return this.products.create(user, komunitasId, dto);
   }
 
   // Pengurus tahap 7: jadikan beberapa catatan olahan (jenis sama) satu produk. Ditulis sebelum rute `:id` agar tidak tertangkap sebagai id.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: false, pesan: 'Hanya Pengurus komunitas ini yang dapat mengelola Pasar' })
   @Post('komunitas/:komunitasId/manage/products/from-processing')
   createProductFromProcessing(
     @Param('komunitasId') komunitasId: string,
@@ -111,6 +122,8 @@ export class MarketController {
     return this.products.createFromProcessing(user, komunitasId, dto);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: false, pesan: 'Hanya Pengurus komunitas ini yang dapat mengelola Pasar' })
   @Patch('komunitas/:komunitasId/manage/products/:id')
   updateProduct(
     @Param('komunitasId') komunitasId: string,
@@ -121,6 +134,8 @@ export class MarketController {
     return this.products.update(user, komunitasId, id, dto);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: false, pesan: 'Hanya Pengurus komunitas ini yang dapat mengelola Pasar' })
   @Post('komunitas/:komunitasId/manage/products/:id/stock')
   adjustStock(
     @Param('komunitasId') komunitasId: string,
@@ -144,6 +159,9 @@ export class MarketController {
 
   /** PDF Ilham 4.1 (F2): Pengurus (atau admin global) mencatat pesanan langsung atas nama anggota aktif komunitas ini. */
   @UseGuards(ThrottlerGuard)
+  @Throttle(BATAS_TULIS_PASAR)
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus komunitas ini atau Admin yang dapat mencatat pesanan langsung' })
   @Post('komunitas/:komunitasId/manage/orders')
   createDirectOrder(@Param('komunitasId') komunitasId: string, @Body() dto: CreateDirectOrderDto, @CurrentUser() user: AuthUser) {
     return this.orders.createDirect(user, komunitasId, dto);

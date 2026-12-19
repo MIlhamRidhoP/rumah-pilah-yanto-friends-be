@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateCatalogItemDto } from './dto/create-catalog-item.dto';
 import { UpdateCatalogItemDto } from './dto/update-catalog-item.dto';
 import { UpdatePriceDto } from './dto/update-price.dto';
+import { ilikeContains } from '../common/teks-like';
 
 interface ListCatalogQuery {
   komunitasId?: string;
@@ -63,7 +64,11 @@ export class WasteCatalogService {
   ) {}
 
   async list(query: ListCatalogQuery, actor: AuthUser) {
-    await this.assertCanRead(query.komunitasId ?? null, actor);
+    const staf = await this.assertCanRead(query.komunitasId ?? null, actor);
+    // R-5: jenis NONAKTIF (ARCHIVED) hanya terlihat oleh staf komunitas (Pengurus/Petugas) dan Admin; anggota biasa hanya melihat yang aktif.
+    if (query.status === 'ARCHIVED' && !staf) {
+      throw new ForbiddenException('Hanya staf komunitas yang dapat melihat jenis nonaktif');
+    }
     const page = query.page && query.page > 0 ? query.page : 1;
     const pageSize = query.pageSize && query.pageSize > 0 ? query.pageSize : 50;
 
@@ -75,9 +80,7 @@ export class WasteCatalogService {
       // ARCHIVED items belong to a facility the komunitas switched off — hide them from the
       // default listing (they stay queryable with an explicit ?status=ARCHIVED).
       ...(query.status ? { status: query.status } : { status: { not: 'ARCHIVED' } }),
-      ...(query.search
-        ? { OR: [{ sku: { contains: query.search, mode: 'insensitive' } }, { name: { contains: query.search, mode: 'insensitive' } }] }
-        : {})
+      ...(query.search ? { OR: [{ sku: ilikeContains(query.search) }, { name: ilikeContains(query.search) }] } : {})
     };
 
     const sortField = CATALOG_SORT_FIELDS.find((f) => f === query.sortBy) ?? 'category';
@@ -147,7 +150,7 @@ export class WasteCatalogService {
   /** Rincian satu item untuk layar kelola: findOne + `usageCount` (baris setoran yang memakai jenis ini, untuk dialog nonaktif/hapus) + jadwal harga aktif. */
   async detail(id: string, actor: AuthUser) {
     const item = await this.findOne(id);
-    await this.assertCanRead(item.komunitasId, actor);
+    await this.assertCanReadItem(item, actor);
     const [usageCount, scheduled] = await Promise.all([
       this.prisma.wasteTransactionLine.count({ where: { catalogItemId: id } }),
       this.prisma.wasteCatalogScheduledPrice.findFirst({
@@ -280,17 +283,25 @@ export class WasteCatalogService {
    * Pagar baca: katalog acuan (komunitasId null) terbuka untuk user login. Katalog komunitas hanya untuk anggota ACTIVE komunitas itu
    * (peran apa pun) atau admin global (Admin Wilayah dibatasi wilayahnya, 403 di luar wilayah). Selain itu 404 agar keberadaan item tidak bocor.
    */
-  private async assertCanRead(komunitasId: string | null, actor: AuthUser): Promise<void> {
-    if (!komunitasId) return;
+  private async assertCanRead(komunitasId: string | null, actor: AuthUser): Promise<boolean> {
+    if (!komunitasId) return !!actor.globalRole;
     if (actor.globalRole) {
       await assertAdminRegionForKomunitas(this.prisma, actor, komunitasId);
-      return;
+      return true;
     }
     const member = await this.prisma.komunitasMembership.findFirst({
       where: { komunitasId, userId: actor.id, status: 'ACTIVE' },
-      select: { id: true }
+      select: { role: true }
     });
     if (!member) throw new NotFoundException('Item katalog tidak ditemukan');
+    // Mengembalikan true bila pembaca adalah staf (Admin, atau Pengurus/Petugas komunitas itu).
+    return member.role === 'PENGURUS' || member.role === 'PETUGAS';
+  }
+
+  /** R-5: baca satu item; item NONAKTIF (ARCHIVED) hanya untuk staf/Admin, bagi anggota biasa tetap 404 (keberadaan tidak bocor). */
+  private async assertCanReadItem(item: { komunitasId: string | null; status: CatalogItemStatus }, actor: AuthUser): Promise<void> {
+    const staf = await this.assertCanRead(item.komunitasId, actor);
+    if (item.status === 'ARCHIVED' && !staf) throw new NotFoundException('Item katalog tidak ditemukan');
   }
 
   /**
@@ -421,6 +432,14 @@ export class WasteCatalogService {
       if (used > 0) throw new ConflictException(UOM_LOCKED_MESSAGE);
     }
 
+    // R-5: mengaktifkan kembali item nonaktif. Item tanpa harga kembali PENDING (bukan ACTIVE tanpa harga); kategori yang diatur fasilitas
+    // hanya boleh hidup lagi bila fasilitasnya aktif di komunitas (kalau tidak, sinkronisasi fasilitas akan mematikannya lagi).
+    const reactivating = item.status === 'ARCHIVED' && !!dto.status && dto.status !== 'ARCHIVED';
+    if (reactivating && item.komunitasId && (FACILITY_MANAGED_CATEGORIES as readonly string[]).includes(item.category)) {
+      await this.assertCategoryAllowed(item.komunitasId, item.category);
+    }
+    const nextStatus = dto.status === 'ACTIVE' && item.currentPrice == null ? 'PENDING' : dto.status;
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const row = await tx.wasteCatalogItem.update({
         where: { id },
@@ -429,11 +448,11 @@ export class WasteCatalogService {
           ...(dto.category ? { category: dto.category } : {}),
           ...(dto.uom ? { uom: dto.uom } : {}),
           ...(dto.exampleHints !== undefined ? { exampleHints: dto.exampleHints } : {}),
-          ...(dto.status
+          ...(nextStatus
             ? {
-                status: dto.status,
+                status: nextStatus,
                 // Keputusan tim No. 41: pengarsipan manual oleh pengurus menandai manuallyDisabledAt agar sinkronisasi fasilitas tidak menghidupkannya lagi.
-                manuallyDisabledAt: dto.status === 'ARCHIVED' ? new Date() : null
+                manuallyDisabledAt: nextStatus === 'ARCHIVED' ? new Date() : null
               }
             : {})
         }
@@ -648,7 +667,7 @@ export class WasteCatalogService {
 
   async priceHistory(id: string, actor: AuthUser, page = 1, pageSize = 20) {
     const found = await this.findOne(id);
-    await this.assertCanRead(found.komunitasId, actor);
+    await this.assertCanReadItem(found, actor);
     const [rows, total, scheduled] = await Promise.all([
       this.prisma.wasteCatalogPriceHistory.findMany({
         where: { itemId: id },
@@ -677,7 +696,7 @@ export class WasteCatalogService {
    */
   async priceTimeline(id: string, actor: AuthUser) {
     const item = await this.findOne(id);
-    await this.assertCanRead(item.komunitasId, actor);
+    await this.assertCanReadItem(item, actor);
     const rows = await this.prisma.wasteCatalogPriceHistory.findMany({
       where: { itemId: id },
       orderBy: { effectiveDate: 'asc' }

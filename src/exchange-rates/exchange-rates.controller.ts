@@ -4,6 +4,7 @@ import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { KomunitasRoles } from '../common/decorators/komunitas-role.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { KomunitasBacaGuard } from '../common/guards/komunitas-baca.guard';
 import { KomunitasRoleGuard } from '../common/guards/komunitas-role.guard';
 import { SetExchangeRateDto } from './dto/set-exchange-rate.dto';
 import { ExchangeRatesService } from './exchange-rates.service';
@@ -13,6 +14,8 @@ import { ExchangeRatesService } from './exchange-rates.service';
 export class ExchangeRatesController {
   constructor(private readonly exchangeRates: ExchangeRatesService) {}
 
+  // N-6: hanya anggota (aktif/nonaktif), staf komunitas ini, dan Admin sewilayah.
+  @UseGuards(KomunitasBacaGuard)
   @Get()
   list(@Param('komunitasId') komunitasId: string) {
     return this.exchangeRates.list(komunitasId);

@@ -12,7 +12,7 @@ import type {
 } from '@green-community/types';
 import { randomInt } from 'crypto';
 import { PointsWalletService } from '../points-wallet/points-wallet.service';
-import { assertNotAdminWilayah, komunitasInRegion } from '../common/admin-wilayah';
+import { assertKomunitasAdaUntukJejak, assertNotAdminWilayah, komunitasInRegion } from '../common/admin-wilayah';
 import { ADMIN_WILAYAH_TANPA_WILAYAH_MESSAGE, adminRegionScopeFilter, assertAdminRegionForKomunitas } from '../common/super-admin';
 import { adminReason, isAdminActor, notifyPengurusAdminChange } from '../common/admin-ubah-data';
 import {
@@ -493,6 +493,7 @@ export class RewardsService {
         alasan: r.cancelReason ?? ''
       }))
     });
+    await assertKomunitasAdaUntukJejak(this.prisma, query.komunitasId);
     await this.prisma.auditLog.create({
       data: {
         actorId: user.id,
@@ -646,6 +647,15 @@ export class RewardsService {
   }
 
   async findRedemptions(membershipId: string, user: AuthUser, page = 1, pageSize = 20): Promise<PaginatedData<RedemptionSummaryWithCode>> {
+    // B-2: tanpa membershipId (mis. Admin yang memanggil tanpa parameter) = 400 jelas, bukan 500; daftar per komunitas ada di /rewards/redemptions/manage.
+    if (typeof membershipId !== 'string' || membershipId.trim() === '') {
+      throw new BadRequestException(
+        'membershipId wajib diisi. Untuk daftar penukaran per komunitas (Admin/Pengurus) gunakan /rewards/redemptions/manage'
+      );
+    }
+    if (!Number.isInteger(page) || page < 1 || page > 100_000 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+      throw new BadRequestException('page dan pageSize harus bilangan bulat positif (page maksimal 100000, pageSize maksimal 100)');
+    }
     await this.assertOwnership(user, membershipId);
     const [rows, total] = await Promise.all([
       this.prisma.rewardRedemption.findMany({

@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } f
 import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { BulkArticleStatusDto } from './dto/bulk-article-status.dto';
 import { CreateArticleDto } from './dto/create-article.dto';
 import { ListArticlesQueryDto } from './dto/list-articles-query.dto';
@@ -33,6 +34,8 @@ export class KnowledgeHubController {
   }
 
   // Admin A4-D5: massal konten pusat; sebelum ':id' agar tidak tertangkap sebagai id.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: [], admin: true, pesan: 'Hanya Admin yang dapat mengubah status banyak konten sekaligus' })
   @Patch('bulk-status')
   bulkStatus(@Body() dto: BulkArticleStatusDto, @CurrentUser() user: AuthUser) {
     return this.knowledgeHubService.bulkStatus(dto, user);
@@ -44,26 +47,36 @@ export class KnowledgeHubController {
   }
 
   // PDF Ilham 7 & 7.1 (F3): pemeriksaan peran (admin global atau Pengurus komunitasnya) dilakukan di service.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus komunitas atau Admin yang dapat mengelola konten Pengetahuan' })
   @Post()
   create(@Body() dto: CreateArticleDto, @CurrentUser() user: AuthUser) {
     return this.knowledgeHubService.create(dto, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus komunitas atau Admin yang dapat mengelola konten Pengetahuan' })
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateArticleDto, @CurrentUser() user: AuthUser) {
     return this.knowledgeHubService.update(id, dto, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus komunitas atau Admin yang dapat mengelola konten Pengetahuan' })
   @Patch(':id/status')
   setStatus(@Param('id') id: string, @Body() dto: SetStatusDto, @CurrentUser() user: AuthUser) {
     return this.knowledgeHubService.setStatus(id, dto, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus komunitas atau Admin yang dapat mengelola konten Pengetahuan' })
   @Patch(':id/publish')
   publish(@Param('id') id: string, @Body() dto: PublishArticleDto, @CurrentUser() user: AuthUser) {
     return this.knowledgeHubService.setPublished(id, dto, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus komunitas atau Admin yang dapat mengelola konten Pengetahuan' })
   @Delete(':id')
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.knowledgeHubService.remove(id, user);
@@ -82,6 +95,8 @@ export class KnowledgeHubAdminController {
   }
 
   // Badan permintaan: larik `[{ id, sortOrder }]` (juga diterima `{ items: [...] }`). Validasi isi dilakukan di service.
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: [], admin: true, pesan: 'Urutan FAQ hanya dapat diatur oleh admin pusat' })
   @Patch('faq/order')
   reorderFaq(@Body() body: unknown, @CurrentUser() user: AuthUser) {
     const items = Array.isArray(body) ? body : (body as { items?: unknown } | null)?.items;

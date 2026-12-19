@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } f
 import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { CreatePostDto } from './dto/create-post.dto';
 import { CreateRatingDto } from './dto/create-rating.dto';
@@ -43,11 +44,15 @@ export class CommunityFeedController {
   }
 
   // Sematan feed: Pengurus komunitas post itu atau Admin (ditegakkan di service).
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus komunitas atau Admin yang dapat menyematkan post' })
   @Post('posts/:id/pin')
   pinPost(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.communityFeedService.setPinned(id, true, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus komunitas atau Admin yang dapat menyematkan post' })
   @Delete('posts/:id/pin')
   unpinPost(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.communityFeedService.setPinned(id, false, user);
@@ -59,21 +64,45 @@ export class CommunityFeedController {
     return this.communityFeedService.listHidden(komunitasId, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({
+    roles: ['PENGURUS'],
+    admin: false,
+    pesan: 'Hanya Pengurus komunitas ini yang dapat menyembunyikan atau menampilkan kembali konten'
+  })
   @Post('posts/:id/hide')
   hidePost(@Param('id') id: string, @Body() dto: HideContentDto, @CurrentUser() user: AuthUser) {
     return this.communityFeedService.hidePost(id, dto.reason, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({
+    roles: ['PENGURUS'],
+    admin: false,
+    pesan: 'Hanya Pengurus komunitas ini yang dapat menyembunyikan atau menampilkan kembali konten'
+  })
   @Post('posts/:id/unhide')
   unhidePost(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.communityFeedService.unhidePost(id, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({
+    roles: ['PENGURUS'],
+    admin: false,
+    pesan: 'Hanya Pengurus komunitas ini yang dapat menyembunyikan atau menampilkan kembali konten'
+  })
   @Post('comments/:commentId/hide')
   hideComment(@Param('commentId') commentId: string, @Body() dto: HideContentDto, @CurrentUser() user: AuthUser) {
     return this.communityFeedService.hideComment(commentId, dto.reason, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({
+    roles: ['PENGURUS'],
+    admin: false,
+    pesan: 'Hanya Pengurus komunitas ini yang dapat menyembunyikan atau menampilkan kembali konten'
+  })
   @Post('comments/:commentId/unhide')
   unhideComment(@Param('commentId') commentId: string, @CurrentUser() user: AuthUser) {
     return this.communityFeedService.unhideComment(commentId, user);

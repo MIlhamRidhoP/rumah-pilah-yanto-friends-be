@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 const MODERATION_STATUSES = ['PENDING', 'APPROVED', 'REMOVED'] as const;
 const MODERATION_TARGET_TYPES = ['POST', 'COMMENT', 'RATING'] as const;
@@ -17,12 +17,14 @@ export class ListQueueQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100000)
   page?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   pageSize?: number;
 
   /** Admin A4: persempit ke satu komunitas (pagar wilayah berlaku). */

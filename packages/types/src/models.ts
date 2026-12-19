@@ -28,6 +28,11 @@ export interface AuthUser {
   avatarUrl: string | null;
   globalRole: GlobalRole | null;
   memberships: MembershipSummary[];
+  /**
+   * Keanggotaan yang dinonaktifkan Pengurus (status INACTIVE). `memberships` tetap hanya yang aktif. Pemilik tetap bisa login dan
+   * MEMBACA datanya sendiri (saldo, buku tabungan, poin, riwayat setoran, pengajuan tarik); semua aksi tulis ditolak 403.
+   */
+  inactiveMemberships?: InactiveMembershipSummary[];
   /** Hanya GET /auth/me untuk admin global: wilayah tugas Admin Wilayah (null = Super Admin atau belum ada wilayah). Tidak ada di JWT. */
   regionScope?: string | null;
   /** Hanya GET /auth/me untuk admin global: Super Admin lewat peran SUPER_ADMIN atau SUPER_ADMIN_EMAIL. */
@@ -205,6 +210,17 @@ export interface MonitoringData {
   }[];
   komposisi: { catalogItemId: string | null; sku: string | null; nama: string; kg: number; pcs: number; nilai: number; porsiBerat: number }[];
   total: { setoranNilai: number; setoranKg: number; penarikanNilai: number };
+}
+
+export interface InactiveMembershipSummary {
+  membershipId: string;
+  komunitasId: string;
+  komunitasName: string;
+  role: KomunitasRole;
+  memberCode: string | null;
+  /** ISO 8601; null bila data lama tanpa jejak. */
+  deactivatedAt: string | null;
+  deactivatedReason: string | null;
 }
 
 export interface MembershipSummary {

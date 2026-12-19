@@ -54,6 +54,21 @@ const PUBLIC_KEYS = [
   'withdrawMinAmount',
   'withdrawMinDeposits'
 ];
+/** B-8: yang bukan anggota komunitas itu (mis. Pengurus komunitas lain) hanya mendapat profil publik, tanpa aturan internal. */
+const NON_MEMBER_KEYS = PUBLIC_KEYS.filter(
+  (k) =>
+    ![
+      'backdateLimitDays',
+      'correctionLimitDays',
+      'pengurusCanDeleteDeposits',
+      'pengurusCorrectionLimitDays',
+      'pengurusCorrectionNeedsApproval',
+      'selfReportEnabled',
+      'withdrawMaxAmount',
+      'withdrawMinAmount',
+      'withdrawMinDeposits'
+    ].includes(k)
+);
 const ADMIN_ONLY_KEYS = [
   'documents',
   'verifiedAt',
@@ -141,11 +156,11 @@ describe('B06: GET /komunitas/:id memakai allowlist untuk non-admin', () => {
     assert.equal(result.memberCount, 2);
   });
 
-  it('pengguna_tanpa_keanggotaan_mendapat_allowlist_yang_sama', async () => {
+  it('pengguna_tanpa_keanggotaan_hanya_mendapat_profil_publik_tanpa_aturan_internal', async () => {
     const { k } = await komunitasDenganDataInternal();
     const luar = await makeUser(prisma);
     const result = (await service.findOneForViewer(k.id, authUser(luar.id, []))) as unknown as Record<string, unknown>;
-    assert.deepEqual(Object.keys(result).sort(), PUBLIC_KEYS);
+    assert.deepEqual(Object.keys(result).sort(), NON_MEMBER_KEYS);
   });
 
   it('pengurus_komunitas_itu_menerima_kolom_form_profil_tetapi_bukan_kolom_admin', async () => {
@@ -181,7 +196,7 @@ describe('B06: GET /komunitas/:id memakai allowlist untuk non-admin', () => {
       k.id,
       authUser(u.id, [{ membershipId: m.id, komunitasId: other.id, role: 'PENGURUS' }])
     )) as unknown as Record<string, unknown>;
-    assert.deepEqual(Object.keys(result).sort(), PUBLIC_KEYS);
+    assert.deepEqual(Object.keys(result).sort(), NON_MEMBER_KEYS);
   });
 
   it('admin_global_tetap_menerima_kolom_lengkap_untuk_konsol_admin', async () => {

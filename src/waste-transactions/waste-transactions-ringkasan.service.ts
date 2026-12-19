@@ -13,6 +13,8 @@ import {
   type ExportFormat
 } from '../common/export-file';
 import { wasteTypeText } from './waste-type-label';
+import { ilikeContains, ilikeEquals } from '../common/teks-like';
+import { assertKomunitasAdaUntukJejak } from '../common/admin-wilayah';
 
 /** Ambang "menunggu lama": setoran SUBMITTED yang dicatat lebih dari 2 hari (48 jam) lalu, dihitung dari createdAt. */
 export const PENDING_OLDER_THAN_DAYS = 2;
@@ -90,9 +92,9 @@ export class WasteTransactionsRingkasanService {
     const searchFilter: Prisma.WasteTransactionWhereInput = query.search
       ? {
           OR: [
-            { petugasMembership: { user: { name: { contains: query.search, mode: 'insensitive' } } } },
-            { anggotaMembership: { user: { name: { contains: query.search, mode: 'insensitive' } } } },
-            { komunitas: { name: { contains: query.search, mode: 'insensitive' } } }
+            { petugasMembership: { user: { name: ilikeContains(query.search) } } },
+            { anggotaMembership: { user: { name: ilikeContains(query.search) } } },
+            { komunitas: { name: ilikeContains(query.search) } }
           ]
         }
       : {};
@@ -118,7 +120,7 @@ export class WasteTransactionsRingkasanService {
     const regionScope = await adminRegionScopeFilter(this.prisma, user);
     return {
       ...common,
-      ...(regionScope ? { komunitas: { kecamatan: { equals: regionScope, mode: 'insensitive' as const } } } : {})
+      ...(regionScope ? { komunitas: { kecamatan: ilikeEquals(regionScope) } } : {})
     };
   }
 
@@ -181,6 +183,8 @@ export class WasteTransactionsRingkasanService {
   /** Ekspor CSV setoran (admin global saja). Filter sama dengan daftar, termasuk status. Maks 10.000 baris; sisanya terpotong (truncated). */
   async exportCsv(query: QueryWasteTransactionsDto, user: AuthUser, now = new Date()): Promise<WasteTransactionsCsvExport> {
     const base = await this.baseWhere(query, user, { adminOnly: true });
+    // Jejak ekspor menulis komunitasId (FK): 404 bila komunitas tidak ada, sebelum menulis apa pun (pagar peran/wilayah sudah lewat).
+    await assertKomunitasAdaUntukJejak(this.prisma, query.komunitasId);
     const where: Prisma.WasteTransactionWhereInput = query.status ? { AND: [base, { status: query.status }] } : base;
 
     const rows = await this.prisma.wasteTransaction.findMany({
@@ -277,6 +281,8 @@ export class WasteTransactionsRingkasanService {
    */
   async exportFile(query: QueryWasteTransactionsDto, user: AuthUser, format: ExportFormat, now = new Date()): Promise<ExportFileResult> {
     const base = await this.baseWhere(query, user, { adminOnly: true });
+    // Jejak ekspor menulis komunitasId (FK): 404 bila komunitas tidak ada, sebelum menulis apa pun (pagar peran/wilayah sudah lewat).
+    await assertKomunitasAdaUntukJejak(this.prisma, query.komunitasId);
     const where: Prisma.WasteTransactionWhereInput = query.status ? { AND: [base, { status: query.status }] } : base;
     const rows = await this.prisma.wasteTransaction.findMany({
       where,

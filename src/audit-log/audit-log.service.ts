@@ -6,6 +6,8 @@ import { csvCell } from '../waste-transactions/waste-transactions-ringkasan.serv
 import { EXPORT_MIME, exportFilename, renderExport, type ExportTable } from '../common/export-file';
 import { PrismaService } from '../prisma/prisma.service';
 import { QueryAuditLogsDto } from './dto/query-audit-logs.dto';
+import { escapeLike, ilikeContains, ilikeEquals } from '../common/teks-like';
+import { assertKomunitasAdaUntukJejak } from '../common/admin-wilayah';
 
 export const AUDIT_EXPORT_MAX_ROWS = 10000;
 export const AUDIT_DIFF_CSV_MAX_CHARS = 2000;
@@ -116,7 +118,7 @@ export class AuditLogService {
   }
 
   private regionWhere(region: string): Prisma.AuditLogWhereInput {
-    return { komunitas: { is: { kecamatan: { equals: region, mode: 'insensitive' } } } };
+    return { komunitas: { is: { kecamatan: ilikeEquals(region) } } };
   }
 
   /** Filter komunitasId di luar wilayah Admin Wilayah: 403 (bukan daftar kosong). */
@@ -148,10 +150,7 @@ export class AuditLogService {
       ...(search
         ? {
             actor: {
-              OR: [
-                { name: { contains: search, mode: 'insensitive' as const } },
-                ...(nameOnly ? [] : [{ email: { contains: search, mode: 'insensitive' as const } }])
-              ]
+              OR: [{ name: ilikeContains(search) }, ...(nameOnly ? [] : [{ email: ilikeContains(search) }])]
             }
           }
         : {})
@@ -195,7 +194,7 @@ export class AuditLogService {
           actor: {
             is: {
               OR: [
-                { globalRoles: { none: {} }, email: { not: SUPER_ADMIN_EMAIL, mode: 'insensitive' } },
+                { globalRoles: { none: {} }, email: { not: escapeLike(SUPER_ADMIN_EMAIL), mode: 'insensitive' } },
                 { memberships: { some: { komunitasId, status: 'ACTIVE' } } }
               ]
             }
@@ -233,7 +232,7 @@ export class AuditLogService {
         this.prisma.user.findMany({
           where: {
             id: { in: actorIds },
-            OR: [{ globalRoles: { some: {} } }, { email: { equals: SUPER_ADMIN_EMAIL, mode: 'insensitive' } }]
+            OR: [{ globalRoles: { some: {} } }, { email: ilikeEquals(SUPER_ADMIN_EMAIL) }]
           },
           select: { id: true }
         })
@@ -286,8 +285,11 @@ export class AuditLogService {
 
   /** Baris ekspor (maks AUDIT_EXPORT_MAX_ROWS) sesuai filter dan pagar wilayah pembaca. */
   private async loadExportRows(query: QueryAuditLogsDto, user: AuthUser) {
+    const where = await this.scopedWhere(query, user);
+    // Jejak ekspor menulis komunitasId (FK): komunitas dari query harus ada dulu (404), sesudah pagar wilayah (403).
+    await assertKomunitasAdaUntukJejak(this.prisma, query.komunitasId);
     const rows = await this.prisma.auditLog.findMany({
-      where: await this.scopedWhere(query, user),
+      where,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: AUDIT_EXPORT_MAX_ROWS + 1,
       select: ROW_SELECT

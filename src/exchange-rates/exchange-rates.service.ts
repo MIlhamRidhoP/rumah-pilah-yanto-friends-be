@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import type { AuthUser } from '@green-community/types';
 import { adminReason, isAdminActor, notifyPengurusAdminChange, withAdminMark } from '../common/admin-ubah-data';
 import { PrismaService } from '../prisma/prisma.service';
+import { ulangBilaBentrokUnik } from '../common/retry-unik';
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -123,11 +124,13 @@ export class ExchangeRatesService {
     const percent = pointRatePercent ?? (await this.pointRatePercentFor(komunitasId, month));
     const before =
       adminWhy !== null ? await this.prisma.exchangeRate.findUnique({ where: { komunitasId_month: { komunitasId, month } } }) : null;
-    const row = await this.prisma.exchangeRate.upsert({
-      where: { komunitasId_month: { komunitasId, month } },
-      update: { rupiahPerPoint, pointRatePercent: percent, setById: actorId },
-      create: { komunitasId, month, rupiahPerPoint, pointRatePercent: percent, setById: actorId }
-    });
+    const row = await ulangBilaBentrokUnik(() =>
+      this.prisma.exchangeRate.upsert({
+        where: { komunitasId_month: { komunitasId, month } },
+        update: { rupiahPerPoint, pointRatePercent: percent, setById: actorId },
+        create: { komunitasId, month, rupiahPerPoint, pointRatePercent: percent, setById: actorId }
+      })
+    );
     await this.prisma.auditLog.create({
       data: {
         actorId,

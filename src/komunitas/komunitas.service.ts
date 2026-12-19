@@ -1,6 +1,6 @@
 import { loadKomunitasDefaults } from './komunitas-defaults';
 import { ANOMALY_OVERRIDE_COLUMNS, ANOMALY_OVERRIDE_KEYS, effectiveAnomalyRules, loadGlobalAnomalyRules } from './anomali-rules';
-import { randomBytes } from 'node:crypto';
+import { buatSandiSementara } from '../common/sandi';
 import {
   BadRequestException,
   ConflictException,
@@ -20,7 +20,9 @@ import {
   verifyPassword,
   WasteFacility
 } from '@green-community/database';
+import { createHash } from 'node:crypto';
 import type { AuthUser } from '@green-community/types';
+import { bolehBacaKomunitas } from '../common/guards/komunitas-baca.guard';
 import { AuthService } from '../auth/auth.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { changedFields } from '../audit-log/audit-diff';
@@ -69,6 +71,8 @@ import { PENDING_OLDER_THAN_DAYS } from '../waste-transactions/waste-transaction
 import { PointsWalletService } from '../points-wallet/points-wallet.service';
 import { SavingsService } from '../savings/savings.service';
 import { AUTH_ERROR_CODE, coded } from '../auth/auth-error-code';
+import { ulangBilaBentrokUnik } from '../common/retry-unik';
+import { ilikeContains, ilikeEquals } from '../common/teks-like';
 
 interface ListKomunitasQuery {
   /** UA02: true untuk pemanggil non-admin; hanya komunitas APPROVED (filter verificationStatus kiriman diabaikan). */
@@ -110,6 +114,17 @@ const ROLE_PREFIX: Record<KomunitasRole, string> = {
   ANGGOTA: 'AGT'
 };
 
+/**
+ * Bagian slug pada kode anggota. Slug sampai 12 karakter dipakai utuh (slug unik, jadi awalan unik). Slug lebih panjang dipotong 8
+ * karakter + hash 4 heksa dari slug LENGKAP, supaya dua komunitas dengan awalan slug yang sama tidak berbagi awalan dan urutan.
+ * Kode yang sudah ada tidak diubah (hanya kode baru memakai aturan ini).
+ */
+export function awalanKodeKomunitas(slug: string): string {
+  const up = slug.toUpperCase();
+  if (up.length <= 12) return up;
+  return `${up.slice(0, 8)}${createHash('sha1').update(slug).digest('hex').slice(0, 4).toUpperCase()}`;
+}
+
 function countDistinctMembers(memberships: { userId: string }[]): number {
   return new Set(memberships.map((m) => m.userId)).size;
 }
@@ -148,19 +163,13 @@ export class KomunitasService {
     }
     const where: Prisma.KomunitasWhereInput = {
       deletedAt: null,
-      ...(query.search
-        ? { OR: [{ name: { contains: query.search, mode: 'insensitive' } }, { address: { contains: query.search, mode: 'insensitive' } }] }
-        : {}),
+      ...(query.search ? { OR: [{ name: ilikeContains(query.search) }, { address: ilikeContains(query.search) }] } : {}),
       ...(query.publicOnly
         ? { verificationStatus: 'APPROVED' as const }
         : query.verificationStatus
           ? { verificationStatus: query.verificationStatus }
           : {}),
-      ...(scopedKecamatan
-        ? { kecamatan: { equals: scopedKecamatan, mode: 'insensitive' as const } }
-        : query.kecamatan
-          ? { kecamatan: query.kecamatan }
-          : {}),
+      ...(scopedKecamatan ? { kecamatan: ilikeEquals(scopedKecamatan) } : query.kecamatan ? { kecamatan: query.kecamatan } : {}),
       ...(!query.publicOnly && query.suspended === 'true' ? { suspendedAt: { not: null } } : {}),
       ...(!query.publicOnly && query.suspended === 'false' ? { suspendedAt: null } : {}),
       ...(!query.publicOnly && query.rewardDisplay ? { rewardDisplay: query.rewardDisplay as RewardDisplay } : {})
@@ -183,7 +192,28 @@ export class KomunitasService {
         skip: (page - 1) * pageSize,
         take: pageSize,
         orderBy: resolveSort(KOMUNITAS_SORT_FIELDS, query.sortBy, query.sortOrder, 'createdAt'),
-        include: { memberships: { where: { status: 'ACTIVE' }, select: { userId: true } } }
+        // B-8: daftar publik hanya memuat kolom profil publik (allowlist); kolom internal (contactPhone, documents, verifiedById,
+        // suspendedById, anomaly*, maxPetugas/maxPengurus, batas koreksi, dst.) hanya lewat konsol Admin atau detail untuk staf.
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          description: true,
+          photoUrl: true,
+          kecamatan: true,
+          kelurahan: true,
+          address: true,
+          lat: true,
+          lng: true,
+          facilities: true,
+          verificationStatus: true,
+          rewardDisplay: true,
+          contactName: true,
+          suspendedAt: true,
+          createdAt: true,
+          updatedAt: true,
+          memberships: { where: { status: 'ACTIVE' }, select: { userId: true } }
+        }
       }),
       this.prisma.komunitas.count({ where })
     ]);
@@ -271,14 +301,10 @@ export class KomunitasService {
       suspendedAt: null,
       verificationStatus: 'APPROVED',
       ...(mine.length ? { id: { notIn: mine } } : {}),
-      ...(query.kecamatan ? { kecamatan: { equals: query.kecamatan, mode: 'insensitive' as const } } : {}),
+      ...(query.kecamatan ? { kecamatan: ilikeEquals(query.kecamatan) } : {}),
       ...(search
         ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' as const } },
-              { kelurahan: { contains: search, mode: 'insensitive' as const } },
-              { kecamatan: { contains: search, mode: 'insensitive' as const } }
-            ]
+            OR: [{ name: ilikeContains(search) }, { kelurahan: ilikeContains(search) }, { kecamatan: ilikeContains(search) }]
           }
         : {})
     };
@@ -555,6 +581,7 @@ export class KomunitasService {
     if (viewer.globalRole && (await this.adminInRegion(viewer, id))) {
       return {
         ...k,
+        diLuarWilayah: false,
         lastPriceChangeAt: await this.lastPriceChangeAt(id),
         ...(await staffCounts(this.prisma, id)),
         ...(await this.adminDetailExtras(k))
@@ -595,6 +622,36 @@ export class KomunitasService {
       createdAt: k.createdAt,
       updatedAt: k.updatedAt
     };
+    // B-8: yang bukan anggota komunitas ini (aktif maupun nonaktif) hanya mendapat profil publik, tanpa aturan internal
+    // (batas hari, kebijakan Pengurus, batas pencairan, sakelar).
+    const isMember =
+      viewer.memberships.some((m) => m.komunitasId === id) || (viewer.inactiveMemberships ?? []).some((m) => m.komunitasId === id);
+    if (!isMember) {
+      return {
+        id: base.id,
+        name: base.name,
+        slug: base.slug,
+        description: base.description,
+        photoUrl: base.photoUrl,
+        kecamatan: base.kecamatan,
+        kelurahan: base.kelurahan,
+        address: base.address,
+        lat: base.lat,
+        lng: base.lng,
+        facilities: base.facilities,
+        verificationStatus: base.verificationStatus,
+        rewardDisplay: base.rewardDisplay,
+        contactName: base.contactName,
+        contactPhone: base.contactPhone,
+        contactMember: base.contactMember,
+        memberCount: base.memberCount,
+        suspendedAt: base.suspendedAt,
+        createdAt: base.createdAt,
+        updatedAt: base.updatedAt,
+        // Admin Wilayah di luar wilayahnya hanya mendapat profil publik; penanda ini agar FE menampilkan pesannya.
+        ...(viewer.globalRole ? { diLuarWilayah: true } : {})
+      };
+    }
     const isStaff = isPengurus || viewer.memberships.some((m) => m.komunitasId === id && m.role === 'PETUGAS');
     // Admin A1 (D4): ambang anomali yang ditampilkan = nilai efektif (timpaan komunitas atau bawaan global Admin).
     const anomalyEff = effectiveAnomalyRules(await loadGlobalAnomalyRules(this.prisma), k);
@@ -663,14 +720,14 @@ export class KomunitasService {
       slug = `${toSlug(dto.komunitasName)}-${suffix}`;
     }
 
-    let memberCode = `${ROLE_PREFIX.PENGURUS}-${slug.toUpperCase().slice(0, 12)}-001`;
+    let memberCode = `${ROLE_PREFIX.PENGURUS}-${awalanKodeKomunitas(slug)}-001`;
     let memberCodeSuffix = 1;
     // eslint-disable-next-line no-constant-condition
     while (true) {
       const existingCode = await this.prisma.komunitasMembership.findUnique({ where: { memberCode } });
       if (!existingCode) break;
       memberCodeSuffix += 1;
-      memberCode = `${ROLE_PREFIX.PENGURUS}-${slug.toUpperCase().slice(0, 12)}-${String(memberCodeSuffix).padStart(3, '0')}`;
+      memberCode = `${ROLE_PREFIX.PENGURUS}-${awalanKodeKomunitas(slug)}-${String(memberCodeSuffix).padStart(3, '0')}`;
     }
 
     // Admin A5 (A5-D4): bawaan platform berlaku hanya untuk komunitas BARU; komunitas lama tidak berubah.
@@ -1799,9 +1856,7 @@ export class KomunitasService {
 
     const where: Prisma.KomunitasWhereInput = {
       deletedAt: { not: null },
-      ...(query.search
-        ? { OR: [{ name: { contains: query.search, mode: 'insensitive' } }, { address: { contains: query.search, mode: 'insensitive' } }] }
-        : {})
+      ...(query.search ? { OR: [{ name: ilikeContains(query.search) }, { address: ilikeContains(query.search) }] } : {})
     };
 
     const [items, total] = await Promise.all([
@@ -1898,8 +1953,13 @@ export class KomunitasService {
     };
   }
 
-  async achievements(id: string) {
+  /**
+   * N-6: angka agregat (berat, jumlah setoran, poin kolektif; dasar lambang di Jelajah) tetap terbuka bagi pengguna masuk, tetapi
+   * `activityLog` (nama petugas/anggota per setoran) hanya untuk anggota komunitas itu, stafnya, dan Admin sewilayah.
+   */
+  async achievements(id: string, viewer?: AuthUser) {
     await this.findOne(id);
+    const bolehRincian = viewer ? await bolehBacaKomunitas(this.prisma, viewer, id) : false;
     const where: Prisma.WasteTransactionWhereInput = { komunitasId: id, deletedAt: null, status: { in: ['SUBMITTED', 'VERIFIED'] } };
 
     const [aggregate, pointsAgg, recent] = await Promise.all([
@@ -1927,7 +1987,7 @@ export class KomunitasService {
       totalWeightKgAllTime: Number(aggregate._sum.totalWeightKg ?? 0),
       totalTransactions: aggregate._count,
       totalPointsAllTime: pointsAgg._sum.points ?? 0,
-      activityLog: recent.map((t) => ({
+      activityLog: (bolehRincian ? recent : []).map((t) => ({
         id: t.id,
         wasteType: t.wasteType,
         totalWeightKg: Number(t.totalWeightKg),
@@ -2116,7 +2176,7 @@ export class KomunitasService {
         const phoneTaken = await this.prisma.user.findUnique({ where: { phone } });
         if (phoneTaken) throw new BadRequestException('Nomor telepon sudah terdaftar');
       }
-      const initialPassword = dto.password?.trim() || randomBytes(9).toString('base64url');
+      const initialPassword = dto.password?.trim() || buatSandiSementara();
       if (!dto.password?.trim()) tempPassword = initialPassword;
       try {
         user = await this.prisma.user.create({
@@ -2215,9 +2275,23 @@ export class KomunitasService {
     if (inv.komunitas.deletedAt) throw new BadRequestException('Komunitas sudah tidak aktif');
 
     if (dto.action === 'DECLINE') {
-      const declined = await this.prisma.komunitasInvitation.update({
-        where: { id: inv.id },
-        data: { status: 'DECLINED', respondedAt: new Date() }
+      // N4: penolakan tercatat di jejak audit komunitas (pelaku = pengguna yang diundang).
+      const declined = await this.prisma.$transaction(async (tx) => {
+        const row = await tx.komunitasInvitation.update({
+          where: { id: inv.id },
+          data: { status: 'DECLINED', respondedAt: new Date() }
+        });
+        await tx.auditLog.create({
+          data: {
+            actorId: user.id,
+            action: 'KOMUNITAS_INVITATION_DECLINED',
+            entityType: 'KomunitasInvitation',
+            entityId: inv.id,
+            komunitasId: inv.komunitasId,
+            diff: { role: inv.role, status: { from: inv.status, to: 'DECLINED' } }
+          }
+        });
+        return row;
       });
       if (this.notifications && inv.invitedById) {
         this.notifications
@@ -2256,10 +2330,22 @@ export class KomunitasService {
           }
         });
       }
-      return tx.komunitasInvitation.update({
+      const row = await tx.komunitasInvitation.update({
         where: { id: inv.id },
         data: { status: 'ACCEPTED', userId: user.id, respondedAt: new Date() }
       });
+      // N4: penerimaan tercatat di jejak audit komunitas.
+      await tx.auditLog.create({
+        data: {
+          actorId: user.id,
+          action: 'KOMUNITAS_INVITATION_ACCEPTED',
+          entityType: 'KomunitasInvitation',
+          entityId: inv.id,
+          komunitasId: inv.komunitasId,
+          diff: { role: inv.role, status: { from: inv.status, to: 'ACCEPTED' } }
+        }
+      });
+      return row;
     });
 
     if (inv.role === 'PENGURUS' || inv.role === 'PETUGAS') {
@@ -2387,7 +2473,9 @@ export class KomunitasService {
           where: { komunitasId, role: 'PENGURUS', status: 'ACTIVE', id: { not: membershipId } }
         });
         if (otherActivePengurus === 0) {
-          throw new BadRequestException('Tidak bisa menonaktifkan petugas terakhir. Tambahkan atau aktifkan petugas baru terlebih dahulu.');
+          throw new BadRequestException(
+            'Tidak bisa menonaktifkan Pengurus terakhir. Tambahkan atau aktifkan Pengurus baru terlebih dahulu.'
+          );
         }
       }
 
@@ -2457,6 +2545,139 @@ export class KomunitasService {
     // Menonaktifkan keanggotaan tidak memaksa keluar: JwtStrategy membaca ulang keanggotaan AKTIF di setiap request, jadi akses yang
     // dicabut langsung hilang; FE memperbarui sesi dan memberi tahu pengguna. Paksa keluar hanya untuk urusan akun (suspend, sandi).
     return updated;
+  }
+
+  /**
+   * Menonaktifkan/mengaktifkan SEMUA baris keanggotaan satu orang di satu komunitas sekaligus (satu transaksi, semua atau tidak sama sekali).
+   * Pengganti PATCH berurutan per baris dari FE: orang yang punya beberapa peran (mis. Petugas + Anggota) tidak lagi bisa berakhir setengah
+   * nonaktif bila satu langkah gagal. Aturan, audit, dan notifikasi sama dengan `updateMemberStatus`:
+   * alasan wajib saat menonaktifkan (Admin: 5..300 untuk setiap perubahan), pengajuan pencairan menunggu harus diselesaikan dulu,
+   * Pengurus/pencatat terakhir tidak boleh hilang, kuota staf berlaku saat mengaktifkan, dan Pengurus tidak boleh mengubah dirinya sendiri.
+   * Satu audit per baris yang berubah; SATU notifikasi ke orangnya. Bila tidak ada baris yang perlu berubah, hasilnya `changedCount: 0` (idempoten).
+   */
+  async updateMemberStatusByUser(komunitasId: string, userId: string, dto: UpdateMemberStatusDto, actor?: AuthUser) {
+    const semua = await this.prisma.komunitasMembership.findMany({ where: { komunitasId, userId }, orderBy: { joinedAt: 'asc' } });
+    if (semua.length === 0) throw new NotFoundException('Orang ini tidak punya keanggotaan di komunitas ini');
+
+    // Pengurus tidak boleh menonaktifkan/mengaktifkan dirinya sendiri lewat jalur ini (admin global tetap boleh, sama dengan jalur per baris).
+    if (actor && !actor.globalRole && actor.id === userId) {
+      throw new BadRequestException('Anda tidak dapat mengubah status keanggotaan Anda sendiri.');
+    }
+
+    const deactivating = dto.status === 'INACTIVE';
+    const target = semua.filter((m) => m.status !== dto.status);
+    const adminWhy = actor && isAdminActor(actor) && target.length > 0 ? adminReason(actor, dto.reason) : null;
+    const reason = adminWhy ?? dto.reason?.trim() ?? '';
+    if (deactivating && (reason.length < 1 || reason.length > 300)) throw new BadRequestException(PESAN_ALASAN_NONAKTIF);
+
+    if (target.length === 0) {
+      return { userId, komunitasId, status: dto.status, changedCount: 0, items: semua };
+    }
+
+    if (deactivating) {
+      const pendingWithdrawals = await this.prisma.savingsWithdrawalRequest.count({
+        where: { membershipId: { in: target.map((m) => m.id) }, status: 'PENDING' }
+      });
+      if (pendingWithdrawals > 0) {
+        throw new BadRequestException(
+          `Masih ada ${pendingWithdrawals} pengajuan pencairan yang menunggu. Selesaikan (setujui atau tolak) dulu sebelum menonaktifkan anggota.`
+        );
+      }
+    }
+
+    const items = await this.prisma.$transaction(async (tx) => {
+      await this.lockStaffChange(tx, komunitasId);
+      // Baca ulang di dalam kunci: baris yang berubah di antara pembacaan pertama dan kunci tidak boleh ikut ditimpa.
+      const terkini = await tx.komunitasMembership.findMany({ where: { komunitasId, userId }, orderBy: { joinedAt: 'asc' } });
+      const ubah = terkini.filter((m) => m.status !== dto.status);
+
+      if (deactivating) {
+        // Hitung staf LAIN (orang lain): semua baris orang ini ikut nonaktif, jadi baris aktif miliknya tidak boleh dianggap penopang.
+        if (ubah.some((m) => m.role === 'PENGURUS')) {
+          const lain = await tx.komunitasMembership.count({
+            where: { komunitasId, role: 'PENGURUS', status: 'ACTIVE', userId: { not: userId } }
+          });
+          if (lain === 0) {
+            throw new BadRequestException(
+              'Tidak bisa menonaktifkan Pengurus terakhir. Tambahkan atau aktifkan Pengurus baru terlebih dahulu.'
+            );
+          }
+        }
+        if (ubah.some((m) => m.role === 'PETUGAS')) {
+          const petugasLain = await tx.komunitasMembership.count({
+            where: { komunitasId, role: 'PETUGAS', status: 'ACTIVE', userId: { not: userId } }
+          });
+          // Pengurus dihitung pencatat (Pengurus tahap 4): Petugas terakhir boleh dinonaktifkan selama masih ada Pengurus aktif lain.
+          const pengurusLain =
+            petugasLain === 0
+              ? await tx.komunitasMembership.count({ where: { komunitasId, role: 'PENGURUS', status: 'ACTIVE', userId: { not: userId } } })
+              : 1;
+          if (petugasLain === 0 && pengurusLain === 0) {
+            throw new BadRequestException(
+              'Tidak bisa menonaktifkan pencatat komunitas terakhir. Tambahkan atau aktifkan pencatat komunitas baru terlebih dahulu.'
+            );
+          }
+        }
+      }
+
+      const hasil: typeof terkini = [];
+      for (const m of ubah) {
+        if (!deactivating && isStaffRole(m.role)) await assertStaffQuota(tx, komunitasId, m.role, true);
+        const row = await tx.komunitasMembership.update({
+          where: { id: m.id },
+          data: {
+            status: dto.status,
+            ...(deactivating
+              ? { deactivatedReason: reason, deactivatedAt: new Date(), deactivatedById: actor?.id ?? null }
+              : { deactivatedReason: null, deactivatedAt: null, deactivatedById: null })
+          }
+        });
+        await tx.auditLog.create({
+          data: {
+            actorId: actor?.id ?? null,
+            action: 'KOMUNITAS_MEMBER_STATUS_CHANGED',
+            entityType: 'KomunitasMembership',
+            entityId: m.id,
+            komunitasId,
+            diff: withAdminMark(actor ?? { globalRole: null }, {
+              userId,
+              role: m.role,
+              status: { from: m.status, to: dto.status },
+              ...(deactivating || adminWhy !== null ? { reason } : {})
+            })
+          }
+        });
+        hasil.push(row);
+      }
+      return { semua: terkini.map((m) => hasil.find((h) => h.id === m.id) ?? m), ubahan: hasil };
+    });
+
+    if (deactivating && items.ubahan.length > 0) {
+      try {
+        await this.notifications.notify(
+          userId,
+          NotificationType.SYSTEM,
+          'Keanggotaan dinonaktifkan',
+          `Keanggotaan Anda di komunitas ini dinonaktifkan oleh Pengurus. Alasan: ${reason}. Saldo tabungan Anda tetap tersimpan.`,
+          { komunitasId, membershipId: items.ubahan[0].id, membershipIds: items.ubahan.map((m) => m.id), kind: 'MEMBER_DEACTIVATED' }
+        );
+      } catch {
+        // Notifikasi gagal tidak boleh menggagalkan perubahan status yang sudah tercatat.
+      }
+    }
+
+    if (actor && adminWhy !== null && items.ubahan.length > 0) {
+      await notifyPengurusAdminChange(
+        this.prisma,
+        actor,
+        komunitasId,
+        `status keanggotaan (${items.ubahan.length} peran menjadi ${dto.status})`,
+        adminWhy,
+        { aksi: 'MEMBER_STATUS', membershipIds: items.ubahan.map((m) => m.id) }
+      );
+    }
+
+    return { userId, komunitasId, status: dto.status, changedCount: items.ubahan.length, items: items.semua };
   }
 
   /**
@@ -2688,7 +2909,7 @@ export class KomunitasService {
       throw new BadRequestException('Akun ini sudah nonaktif atau dihapus, jadi kata sandinya tidak dapat diatur ulang');
     }
 
-    const temporaryPassword = randomBytes(9).toString('base64url');
+    const temporaryPassword = buatSandiSementara();
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: membership.userId },
@@ -3083,11 +3304,13 @@ export class KomunitasService {
       throw new BadRequestException('Permintaan bergabung Anda masih menunggu persetujuan petugas');
     }
 
-    const joinRequest = await this.prisma.komunitasJoinRequest.upsert({
-      where: { userId_komunitasId: { userId, komunitasId } },
-      update: { status: 'PENDING', resolvedAt: null, resolvedById: null, rejectionReason: null, requestedAt: new Date(), rtRw },
-      create: { userId, komunitasId, status: 'PENDING', rtRw }
-    });
+    const joinRequest = await ulangBilaBentrokUnik(() =>
+      this.prisma.komunitasJoinRequest.upsert({
+        where: { userId_komunitasId: { userId, komunitasId } },
+        update: { status: 'PENDING', resolvedAt: null, resolvedById: null, rejectionReason: null, requestedAt: new Date(), rtRw },
+        create: { userId, komunitasId, status: 'PENDING', rtRw }
+      })
+    );
 
     const [komunitas, requester, pengurus] = await Promise.all([
       this.prisma.komunitas.findUnique({ where: { id: komunitasId }, select: { name: true } }),
@@ -3433,7 +3656,7 @@ export class KomunitasService {
    * names/slugs can collide on the same prefix+seq — probe forward past any collision.
    */
   private async generateMemberCode(komunitasSlug: string, komunitasId: string, role: KomunitasRole): Promise<string> {
-    const prefix = `${ROLE_PREFIX[role]}-${komunitasSlug.toUpperCase().slice(0, 12)}`;
+    const prefix = `${ROLE_PREFIX[role]}-${awalanKodeKomunitas(komunitasSlug)}`;
     let seq = (await this.prisma.komunitasMembership.count({ where: { komunitasId, role } })) + 1;
     let memberCode = `${prefix}-${String(seq).padStart(3, '0')}`;
     while (await this.prisma.komunitasMembership.findUnique({ where: { memberCode } })) {
@@ -3499,24 +3722,26 @@ export class KomunitasService {
       });
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const link = await tx.communityLink.upsert({
-        where: { komunitasId_linkedKomunitasId: { komunitasId, linkedKomunitasId: dto.linkedKomunitasId } },
-        update: { specialization: dto.specialization },
-        create: { komunitasId, linkedKomunitasId: dto.linkedKomunitasId, specialization: dto.specialization, status: 'PENDING' }
-      });
-      await tx.auditLog.create({
-        data: {
-          actorId: actorId ?? null,
-          action: 'KOMUNITAS_LINK_CREATED',
-          entityType: 'CommunityLink',
-          entityId: link.id,
-          komunitasId,
-          diff: { linkedKomunitasId: dto.linkedKomunitasId, specialization: dto.specialization ?? null, status: link.status }
-        }
-      });
-      return link;
-    });
+    return ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        const link = await tx.communityLink.upsert({
+          where: { komunitasId_linkedKomunitasId: { komunitasId, linkedKomunitasId: dto.linkedKomunitasId } },
+          update: { specialization: dto.specialization },
+          create: { komunitasId, linkedKomunitasId: dto.linkedKomunitasId, specialization: dto.specialization, status: 'PENDING' }
+        });
+        await tx.auditLog.create({
+          data: {
+            actorId: actorId ?? null,
+            action: 'KOMUNITAS_LINK_CREATED',
+            entityType: 'CommunityLink',
+            entityId: link.id,
+            komunitasId,
+            diff: { linkedKomunitasId: dto.linkedKomunitasId, specialization: dto.specialization ?? null, status: link.status }
+          }
+        });
+        return link;
+      })
+    );
   }
 
   async updateLink(komunitasId: string, linkId: string, dto: UpdateLinkDto, actorId?: string) {

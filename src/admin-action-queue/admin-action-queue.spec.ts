@@ -252,6 +252,30 @@ describe('Akses', () => {
     await assert.rejects(svc.get(noScopeId), (e: unknown) => e instanceof ForbiddenException && /wilayah tugas/.test(e.message));
   });
 
+  // Penguji live sekali melihat 404 pada GET /admin/action-queue/items?pageSize=1. Kode tidak punya jalur 404 untuk daftar ini:
+  // kondisi tanpa data harus 200 berisi daftar kosong; penolakan hanya 403 (Admin Wilayah tanpa wilayah / komunitas di luar wilayah).
+  it('items: tanpa 404 untuk pageSize=1, komunitas tak ada, atau Admin Wilayah tanpa data', async () => {
+    const one = await svc.items(superId, { pageSize: 1 });
+    assert.equal(one.pageSize, 1);
+    assert.ok(one.items.length <= 1);
+
+    const ghost = await svc.items(superId, { komunitasId: randomUUID(), pageSize: 1 });
+    assert.deepEqual(ghost.items, []);
+    assert.equal(ghost.total, 0);
+
+    // Admin Wilayah dengan wilayah tanpa komunitas/antrean sama sekali: 200 kosong, bukan 404.
+    const sepi = await admin('REGIONAL_ADMIN', `Sepi-${sfx}`);
+    const kosong = await svc.items(sepi, { jenis: 'SETORAN_MENUNGGU', pageSize: 1 }); // moderasi post global tetap tampil untuk semua admin
+    assert.deepEqual(kosong.items, []);
+    assert.equal(kosong.total, 0);
+  });
+
+  it('items: Admin Wilayah tanpa regionScope dan komunitas luar wilayah ditolak 403 (bukan 404)', async () => {
+    await assert.rejects(svc.items(noScopeId, { pageSize: 1 }), ForbiddenException);
+    await assert.rejects(svc.items(scopedId, { komunitasId: kB.id, pageSize: 1 }), ForbiddenException);
+    await assert.rejects(svc.items(scopedId, { komunitasId: randomUUID(), pageSize: 1 }), ForbiddenException);
+  });
+
   it('guard menolak non-admin dan meloloskan admin global', () => {
     const guard = new RolesGuard(new Reflector());
     const ctx = (user: unknown) =>

@@ -3,6 +3,7 @@ import type { Prisma } from '@green-community/database';
 import type { AuthUser } from '@green-community/types';
 import { assertAdminRegionScope } from '../common/super-admin';
 import { PrismaService } from '../prisma/prisma.service';
+import { ulangBilaBentrokUnik } from '../common/retry-unik';
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -135,40 +136,42 @@ export class WeighSessionsService {
       }
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      const existing = await tx.weighSessionCounter.findUnique({ where: { komunitasId_sessionDate: { komunitasId, sessionDate } } });
-      if (membershipId === null) {
-        if (!existing) return;
-        await tx.weighSessionCounter.delete({ where: { id: existing.id } });
+    await ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        const existing = await tx.weighSessionCounter.findUnique({ where: { komunitasId_sessionDate: { komunitasId, sessionDate } } });
+        if (membershipId === null) {
+          if (!existing) return;
+          await tx.weighSessionCounter.delete({ where: { id: existing.id } });
+          await tx.auditLog.create({
+            data: {
+              actorId: actor.id,
+              action: 'WEIGH_SESSION_COUNTED_BY_CLEARED',
+              entityType: 'WeighSessionCounter',
+              entityId: existing.id,
+              komunitasId,
+              diff: { sessionDate: date, from: existing.countedByMembershipId, to: null }
+            }
+          });
+          return;
+        }
+        if (existing?.countedByMembershipId === membershipId) return;
+        const saved = await tx.weighSessionCounter.upsert({
+          where: { komunitasId_sessionDate: { komunitasId, sessionDate } },
+          create: { komunitasId, sessionDate, countedByMembershipId: membershipId, updatedById: actor.id },
+          update: { countedByMembershipId: membershipId, updatedById: actor.id }
+        });
         await tx.auditLog.create({
           data: {
             actorId: actor.id,
-            action: 'WEIGH_SESSION_COUNTED_BY_CLEARED',
+            action: 'WEIGH_SESSION_COUNTED_BY_SET',
             entityType: 'WeighSessionCounter',
-            entityId: existing.id,
+            entityId: saved.id,
             komunitasId,
-            diff: { sessionDate: date, from: existing.countedByMembershipId, to: null }
+            diff: { sessionDate: date, from: existing?.countedByMembershipId ?? null, to: membershipId }
           }
         });
-        return;
-      }
-      if (existing?.countedByMembershipId === membershipId) return;
-      const saved = await tx.weighSessionCounter.upsert({
-        where: { komunitasId_sessionDate: { komunitasId, sessionDate } },
-        create: { komunitasId, sessionDate, countedByMembershipId: membershipId, updatedById: actor.id },
-        update: { countedByMembershipId: membershipId, updatedById: actor.id }
-      });
-      await tx.auditLog.create({
-        data: {
-          actorId: actor.id,
-          action: 'WEIGH_SESSION_COUNTED_BY_SET',
-          entityType: 'WeighSessionCounter',
-          entityId: saved.id,
-          komunitasId,
-          diff: { sessionDate: date, from: existing?.countedByMembershipId ?? null, to: membershipId }
-        }
-      });
-    });
+      })
+    );
 
     const detail = await this.getSessionDetail(komunitasId, date, actor);
     return { date, countedBy: detail.countedBy, countedByIsDefault: detail.countedByIsDefault };
@@ -765,25 +768,27 @@ export class WeighSessionsService {
       await this.assertNotAllSelfRecorded(komunitasId, date, actor.id);
     }
 
-    const check = await this.prisma.$transaction(async (tx) => {
-      const saved = await tx.weighSessionCheck.upsert({
-        where: { komunitasId_sessionDate: { komunitasId, sessionDate } },
-        create: { komunitasId, sessionDate, checkedById: actor.id, checkedAt: now },
-        update: { checkedById: actor.id, checkedAt: now },
-        include: { checkedBy: { select: { name: true } } }
-      });
-      await tx.auditLog.create({
-        data: {
-          actorId: actor.id,
-          action: 'WEIGH_SESSION_CHECKED',
-          entityType: 'WeighSessionCheck',
-          entityId: saved.id,
-          komunitasId: komunitasId,
-          diff: { komunitasId, sessionDate: date }
-        }
-      });
-      return saved;
-    });
+    const check = await ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        const saved = await tx.weighSessionCheck.upsert({
+          where: { komunitasId_sessionDate: { komunitasId, sessionDate } },
+          create: { komunitasId, sessionDate, checkedById: actor.id, checkedAt: now },
+          update: { checkedById: actor.id, checkedAt: now },
+          include: { checkedBy: { select: { name: true } } }
+        });
+        await tx.auditLog.create({
+          data: {
+            actorId: actor.id,
+            action: 'WEIGH_SESSION_CHECKED',
+            entityType: 'WeighSessionCheck',
+            entityId: saved.id,
+            komunitasId: komunitasId,
+            diff: { komunitasId, sessionDate: date }
+          }
+        });
+        return saved;
+      })
+    );
 
     return {
       date,
@@ -804,47 +809,49 @@ export class WeighSessionsService {
     const date = parseDateStr(dateStr, 'Tanggal sesi');
     const sessionDate = dateOnlyUtc(date);
 
-    return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.weighSessionNote.findUnique({ where: { komunitasId_sessionDate: { komunitasId, sessionDate } } });
-      if (amount === null) {
-        if (existing) {
-          await tx.weighSessionNote.delete({ where: { id: existing.id } });
+    return ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        const existing = await tx.weighSessionNote.findUnique({ where: { komunitasId_sessionDate: { komunitasId, sessionDate } } });
+        if (amount === null) {
+          if (existing) {
+            await tx.weighSessionNote.delete({ where: { id: existing.id } });
+            await tx.auditLog.create({
+              data: {
+                actorId: actor.id,
+                action: 'WEIGH_SESSION_PAPER_TOTAL_CLEARED',
+                entityType: 'WeighSessionNote',
+                entityId: existing.id,
+                komunitasId,
+                diff: { sessionDate: date, from: existing.paperTotal, to: null }
+              }
+            });
+          }
+          return { date, paperTotal: null };
+        }
+        const saved = await tx.weighSessionNote.upsert({
+          where: { komunitasId_sessionDate: { komunitasId, sessionDate } },
+          create: { komunitasId, sessionDate, paperTotal: amount, updatedById: actor.id },
+          update: { paperTotal: amount, updatedById: actor.id },
+          include: { updatedBy: { select: { name: true } } }
+        });
+        if (!existing || existing.paperTotal !== amount) {
           await tx.auditLog.create({
             data: {
               actorId: actor.id,
-              action: 'WEIGH_SESSION_PAPER_TOTAL_CLEARED',
+              action: 'WEIGH_SESSION_PAPER_TOTAL_SET',
               entityType: 'WeighSessionNote',
-              entityId: existing.id,
+              entityId: saved.id,
               komunitasId,
-              diff: { sessionDate: date, from: existing.paperTotal, to: null }
+              diff: { sessionDate: date, from: existing?.paperTotal ?? null, to: amount }
             }
           });
         }
-        return { date, paperTotal: null };
-      }
-      const saved = await tx.weighSessionNote.upsert({
-        where: { komunitasId_sessionDate: { komunitasId, sessionDate } },
-        create: { komunitasId, sessionDate, paperTotal: amount, updatedById: actor.id },
-        update: { paperTotal: amount, updatedById: actor.id },
-        include: { updatedBy: { select: { name: true } } }
-      });
-      if (!existing || existing.paperTotal !== amount) {
-        await tx.auditLog.create({
-          data: {
-            actorId: actor.id,
-            action: 'WEIGH_SESSION_PAPER_TOTAL_SET',
-            entityType: 'WeighSessionNote',
-            entityId: saved.id,
-            komunitasId,
-            diff: { sessionDate: date, from: existing?.paperTotal ?? null, to: amount }
-          }
-        });
-      }
-      return {
-        date,
-        paperTotal: { amount: saved.paperTotal, updatedByName: saved.updatedBy.name, updatedAt: saved.updatedAt.toISOString() }
-      };
-    });
+        return {
+          date,
+          paperTotal: { amount: saved.paperTotal, updatedByName: saved.updatedBy.name, updatedAt: saved.updatedAt.toISOString() }
+        };
+      })
+    );
   }
 
   async unmarkChecked(komunitasId: string, dateStr: string, actor: AuthUser) {

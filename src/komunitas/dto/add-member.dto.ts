@@ -1,6 +1,7 @@
-import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { NormalizeEmail } from '../../common/email';
-import { IsPhoneId, Trim } from '../../common/validation';
+import { IsPhoneId, Trim, TanpaTandaKurung } from '../../common/validation';
+import { SandiBaru } from '../../common/sandi';
 
 export class AddMemberDto {
   @NormalizeEmail()
@@ -11,6 +12,7 @@ export class AddMemberDto {
   @IsString({ message: 'Nama wajib diisi' })
   @IsNotEmpty({ message: 'Nama wajib diisi' })
   @MaxLength(120, { message: 'Nama maksimal 120 karakter' })
+  @TanpaTandaKurung()
   name!: string;
 
   @IsOptional()
@@ -23,9 +25,7 @@ export class AddMemberDto {
   // member from the app), a temp password is generated and returned instead. Ignored when
   // the email already belongs to an existing account.
   @IsOptional()
-  @IsString()
-  @MinLength(6, { message: 'Kata sandi minimal 6 karakter' })
-  @MaxLength(72)
+  @SandiBaru()
   password?: string;
 
   @IsIn(['PENGURUS', 'PETUGAS', 'ANGGOTA'])

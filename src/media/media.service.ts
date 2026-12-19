@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { MediaFolder } from './dto/upload-media.dto';
 import { STORAGE_PROVIDER, type StorageProvider } from './storage/storage-provider.interface';
@@ -39,12 +39,31 @@ export function isOwnMediaUrlWith(config: { get(key: string): string | undefined
   return /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.(jpe?g|png|gif|webp)$/i.test(rest);
 }
 
+/**
+ * K1: URL media post feed. Bentuk simpan `feed/<entityId>/<yyyy-mm-dd>/<berkas>` (lihat MediaController); hanya URL berkas milik sistem
+ * yang lolos. `javascript:`, domain luar, `..`, kueri, dan ekstensi non-gambar ditolak.
+ */
+export function isOwnFeedMediaUrlWith(config: { get(key: string): string | undefined }, url: unknown): boolean {
+  if (typeof url !== 'string' || url.length > 600) return false;
+  const ftp = config.get('STORAGE_DRIVER') === 'ftp';
+  const port = config.get('API_PORT') ?? '3333';
+  const base = ftp
+    ? (config.get('STATICS_PUBLIC_URL') ?? '').replace(/\/$/, '')
+    : `${(config.get('APP_PUBLIC_URL') ?? `http://localhost:${port}`).replace(/\/$/, '')}/uploads`;
+  if (!base) return false;
+  const prefix = `${base}/feed/`;
+  if (!url.startsWith(prefix)) return false;
+  return /^[a-zA-Z0-9_-]{1,64}\/\d{4}-\d{2}-\d{2}\/[a-zA-Z0-9][a-zA-Z0-9._-]*\.(jpe?g|png|gif|webp)$/i.test(url.slice(prefix.length));
+}
+
 function isImageBuffer(buf: Buffer): boolean {
   return detectImageExtension(buf) !== null;
 }
 
 @Injectable()
 export class MediaService {
+  private readonly logger = new Logger(MediaService.name);
+
   constructor(
     @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider,
     @Inject(ConfigService) private readonly config: { get(key: string): string | undefined }
@@ -57,6 +76,32 @@ export class MediaService {
    */
   isOwnMediaUrl(url: string, folder: string): boolean {
     return isOwnMediaUrlWith(this.config, url, folder);
+  }
+
+  /**
+   * N9: hapus berkas lama milik sistem saat foto diganti/dihapus. Aman: hanya URL berawalan basis publik penyimpanan DAN berada di salah
+   * satu folder `folders` (mis. 'avatars', 'market-products'), tanpa `..`, `%`, `?`, `#`. Pemanggil yang memastikan berkas tidak
+   * dipakai entitas lain. Kegagalan hanya dicatat (tidak menggagalkan penyimpanan data). Mengembalikan true bila penghapusan dijalankan.
+   */
+  async deleteOwnFile(url: string | null | undefined, folders: string[]): Promise<boolean> {
+    if (!url || !this.storage.delete) return false;
+    const ftp = this.config.get('STORAGE_DRIVER') === 'ftp';
+    const port = this.config.get('API_PORT') ?? '3333';
+    const base = ftp
+      ? (this.config.get('STATICS_PUBLIC_URL') ?? '').replace(/\/$/, '')
+      : `${(this.config.get('APP_PUBLIC_URL') ?? `http://localhost:${port}`).replace(/\/$/, '')}/uploads`;
+    if (!base) return false;
+    const folder = folders.find((f) => url.startsWith(`${base}/${f}/`));
+    if (!folder) return false;
+    const key = url.slice(base.length + 1);
+    if (/(^|\/)\.\.?(\/|$)|[%?#\\]/.test(key) || !/\.(jpe?g|png|gif|webp)$/i.test(key)) return false;
+    try {
+      await this.storage.delete(key);
+      return true;
+    } catch (err) {
+      this.logger.warn(`Gagal menghapus berkas lama ${key}: ${(err as Error).message}`);
+      return false;
+    }
   }
 
   /** Throws unless the upload is a genuine JPEG/PNG/GIF/WebP within the size cap. */

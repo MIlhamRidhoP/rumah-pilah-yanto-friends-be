@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { StorageProvider } from './storage-provider.interface';
@@ -20,5 +20,15 @@ export class LocalStorageProvider implements StorageProvider {
     await mkdir(dirname(destination), { recursive: true });
     await writeFile(destination, buffer);
     return { url: `${this.publicBaseUrl}/uploads/${key}`, key };
+  }
+
+  async delete(key: string): Promise<void> {
+    const root = resolve(this.storageRoot);
+    const target = resolve(root, key);
+    // Hanya berkas di dalam akar penyimpanan; `..` atau path absolut tidak pernah menghapus apa pun di luar.
+    if (target === root || !target.startsWith(root + sep)) return;
+    await unlink(target).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err;
+    });
   }
 }

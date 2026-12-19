@@ -97,9 +97,11 @@ describe('Pengaman: saldo rupiah tidak boleh minus', () => {
   });
 
   async function withdraw(s: S, amount: number) {
-    const petugas = await prisma.komunitasMembership.findFirstOrThrow({ where: { komunitasId: s.komunitas.id, role: 'PETUGAS' } });
-    const petugasAuth = authUser(petugas.userId, [{ membershipId: petugas.id, komunitasId: s.komunitas.id, role: 'PETUGAS' }]);
-    await on.savings.withdraw(petugasAuth, s.anggota.id, { amount, requestId: `uji-${Math.random()}` });
+    // Keputusan 2a: uang keluar dicatat Pengurus komunitas itu; buat Pengurus uji bila skenario belum punya.
+    let pengurus = await prisma.komunitasMembership.findFirst({ where: { komunitasId: s.komunitas.id, role: 'PENGURUS' } });
+    if (!pengurus) pengurus = await makeMembership(prisma, (await makeUser(prisma)).id, s.komunitas.id, 'PENGURUS');
+    const auth = authUser(pengurus.userId, [{ membershipId: pengurus.id, komunitasId: s.komunitas.id, role: 'PENGURUS' }]);
+    await on.savings.withdraw(auth, s.anggota.id, { amount, requestId: `uji-${Math.random()}` });
   }
 
   it('koreksi_turun_yang_membuat_saldo_minus_ditolak_tanpa_perubahan', async () => {

@@ -481,22 +481,42 @@ export class AdminActionQueueService {
       where: { deletedAt: null, verificationStatus: { in: ['PENDING', 'REVIEW'] }, ...(region ? komunitasInRegion(region) : {}) },
       orderBy: { createdAt: 'asc' },
       take: QUEUE_SOURCE_CAP,
-      select: { id: true, name: true, kecamatan: true, kelurahan: true, verificationStatus: true, createdAt: true }
+      select: {
+        id: true,
+        name: true,
+        kecamatan: true,
+        kelurahan: true,
+        verificationStatus: true,
+        createdAt: true,
+        contactName: true,
+        // L11: pendaftar = Pengurus pertama yang mendaftarkan komunitas (dipakai bila narahubung kosong).
+        memberships: { where: { role: 'PENGURUS' }, orderBy: { joinedAt: 'asc' }, take: 1, select: { user: { select: { name: true } } } }
+      }
     });
-    return rows.map((r) => ({
-      id: `PENDAFTARAN_KOMUNITAS:${r.id}`,
-      jenis: 'PENDAFTARAN_KOMUNITAS' as const,
-      kind: null,
-      keparahan: r.createdAt < cutoff ? ('SEDANG' as const) : ('RENDAH' as const),
-      judul: JENIS_LABEL.PENDAFTARAN_KOMUNITAS,
-      komunitasId: r.id,
-      komunitasName: r.name,
-      umurJam: ageH(r.createdAt),
-      refId: r.id,
-      ringkasan: `${r.name}, ${r.kecamatan}`,
-      createdAt: r.createdAt.toISOString(),
-      data: { kecamatan: r.kecamatan, kelurahan: r.kelurahan, status: r.verificationStatus }
-    }));
+    return rows.map((r) => {
+      const pendaftar = r.contactName?.trim() || r.memberships[0]?.user.name || null;
+      return {
+        id: `PENDAFTARAN_KOMUNITAS:${r.id}`,
+        jenis: 'PENDAFTARAN_KOMUNITAS' as const,
+        kind: null,
+        keparahan: r.createdAt < cutoff ? ('SEDANG' as const) : ('RENDAH' as const),
+        judul: JENIS_LABEL.PENDAFTARAN_KOMUNITAS,
+        komunitasId: r.id,
+        komunitasName: r.name,
+        umurJam: ageH(r.createdAt),
+        refId: r.id,
+        ringkasan: `${r.name}, ${r.kecamatan}`,
+        createdAt: r.createdAt.toISOString(),
+        // `memberName` dibaca FE (kolom "Diajukan oleh") sama seperti jenis setoran.
+        data: {
+          kecamatan: r.kecamatan,
+          kelurahan: r.kelurahan,
+          status: r.verificationStatus,
+          memberName: pendaftar,
+          contactName: pendaftar
+        }
+      };
+    });
   }
 
   private async penukaranItems(

@@ -67,12 +67,13 @@ Divalidasi di [src/config/env.validation.ts](src/config/env.validation.ts); apli
 | `DATABASE_URL` | **Wajib** | — | URL koneksi PostgreSQL. **Harus menunjuk ke database lokal Anda**, dan password-nya sama dengan password kontainer Postgres. |
 | `JWT_ACCESS_SECRET` | **Wajib** | — | Kunci penanda access token (juga dipakai untuk token reset password dan MFA). |
 | `JWT_REFRESH_SECRET` | **Wajib** | — | Kunci penanda refresh token. |
-| `NODE_ENV` | Opsional | `development` | `development`, `production`, atau `test`. Di `production` Swagger dimatikan dan CORS dibatasi ke `CORS_ORIGIN`. |
+| `NODE_ENV` | Opsional | `development` | `development`, `production`, atau `test`. Di `production` Swagger dimatikan dan CORS dibatasi ke `CORS_ORIGIN`. **WAJIB `NODE_ENV=production` di server yang dapat diakses publik**: tanpa itu Swagger tetap terbuka dan CORS terbuka untuk semua origin. |
 | `API_PORT` | Opsional | `3333` | Port server. |
 | `JWT_ACCESS_TTL` | Opsional | `15m` | Masa berlaku access token. |
 | `JWT_REFRESH_TTL` | Opsional | `7d` | Masa berlaku refresh token. |
 | `MFA_SECRET_ENCRYPTION_KEY` | Opsional di dev, **wajib di production** | — | Kunci enkripsi rahasia TOTP (64 karakter hex atau base64 untuk 32 byte). Bila kosong di dev, kunci diturunkan dari `JWT_ACCESS_SECRET`. |
 | `CORS_ORIGIN` | Opsional | `https://rumahpilah.org` | Alamat frontend; pisahkan dengan koma bila lebih dari satu. **Hanya berlaku saat `NODE_ENV=production`.** Di development CORS sudah terbuka otomatis, jadi tidak perlu diisi untuk setup lokal. |
+| `TRUST_PROXY` | Opsional | `false` | Jumlah hop reverse proxy yang dipercaya (mis. `1`) agar batas laju menghitung IP pengunjung, bukan IP proxy. Wajib disetel saat deploy di belakang proxy; `true` ditolak (dianggap `false`). |
 | `STORAGE_DRIVER` | Opsional | `local` | `local` (berkas di folder `storage/`, dilayani di `/uploads`) atau `ftp`. |
 | `FTP_HOST`, `FTP_USER`, `FTP_PASSWORD`, `STATICS_PUBLIC_URL` | Wajib **hanya jika** `STORAGE_DRIVER=ftp` | — | Kredensial FTP dan URL publik berkas statis. |
 | `FTP_PORT` | Opsional | `21` | Port FTP. |

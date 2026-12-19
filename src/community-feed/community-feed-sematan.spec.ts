@@ -50,7 +50,8 @@ async function scene() {
 }
 
 const post = (komunitasId: string, authorId: string, content: string, createdAt: Date) =>
-  prisma.communityPost.create({ data: { komunitasId, authorId, content, createdAt } });
+  // M13 (audit 17 Des): hanya Pengumuman yang bisa disematkan.
+  prisma.communityPost.create({ data: { komunitasId, authorId, content, createdAt, postType: 'PENGUMUMAN' } });
 
 before(async () => {
   prisma = await createTestPrisma();

@@ -1,12 +1,9 @@
-import { Transform } from 'class-transformer';
-import { IsOptional } from 'class-validator';
+import { QueryHalaman, QueryUkuran } from '../../common/query-validasi';
 
 export class ListNotificationsQueryDto {
-  @IsOptional()
-  @Transform(({ value }) => Number(value))
+  @QueryHalaman()
   page?: number;
 
-  @IsOptional()
-  @Transform(({ value }) => Number(value))
+  @QueryUkuran(100)
   pageSize?: number;
 }

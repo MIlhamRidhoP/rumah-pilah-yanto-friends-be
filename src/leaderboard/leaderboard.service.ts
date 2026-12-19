@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type {
   AnggotaPublicProfile,
   AuthUser,
@@ -147,11 +147,17 @@ export class LeaderboardService {
     const region = await adminRegionScopeFilter(this.prisma, user);
     if (scopedKomunitasId && region) await assertAdminRegionForKomunitas(this.prisma, user, scopedKomunitasId);
 
+    // B-7 (keputusan 7a): pengguna non-admin hanya melihat peringkat komunitas yang ia ikuti (keanggotaan aktif); komunitasId milik
+    // komunitas lain ditolak 403, dan tanpa keanggotaan aktif hasilnya kosong. Admin mengikuti cakupan wilayahnya (di atas).
+    const ownKomunitasIds = [...new Set(user.memberships.map((m) => m.komunitasId))];
+    if (!user.globalRole && komunitasIdArg && !ownKomunitasIds.includes(komunitasIdArg)) {
+      throw new ForbiddenException('Anda hanya dapat melihat peringkat anggota komunitas Anda sendiri');
+    }
     const baseKomunitas = { ...RANKED_KOMUNITAS, ...(region ? komunitasInRegion(region) : {}) };
     const membershipWhere = {
       role: 'ANGGOTA' as const,
       status: 'ACTIVE' as const,
-      ...(scopedKomunitasId ? { komunitasId: scopedKomunitasId } : {})
+      ...(scopedKomunitasId ? { komunitasId: scopedKomunitasId } : user.globalRole ? {} : { komunitasId: { in: ownKomunitasIds } })
     };
     // Urut poin: komunitas yang imbalannya Rupiah saja tidak punya poin berarti, jadi tidak ikut (jumlahnya dikembalikan).
     let dikecualikan = { komunitas: 0, anggota: 0 };
@@ -194,8 +200,14 @@ export class LeaderboardService {
       }))
       .sort((a, b) =>
         urut === 'poin'
-          ? b.lifetimePoints - a.lifetimePoints || b.totalWeightKg - a.totalWeightKg || a.name.localeCompare(b.name)
-          : b.totalWeightKg - a.totalWeightKg || b.lifetimePoints - a.lifetimePoints || a.name.localeCompare(b.name)
+          ? b.lifetimePoints - a.lifetimePoints ||
+            b.totalWeightKg - a.totalWeightKg ||
+            a.name.localeCompare(b.name) ||
+            a.membershipId.localeCompare(b.membershipId)
+          : b.totalWeightKg - a.totalWeightKg ||
+            b.lifetimePoints - a.lifetimePoints ||
+            a.name.localeCompare(b.name) ||
+            a.membershipId.localeCompare(b.membershipId)
       )
       .map((entry, idx) => ({ rank: idx + 1, ...entry }));
 
@@ -222,8 +234,17 @@ export class LeaderboardService {
       }
     });
     if (!membership) throw new NotFoundException('Anggota tidak ditemukan');
-    // Admin global: REGIONAL_ADMIN luar wilayah 403, tanpa wilayah 403, Super Admin lolos. Pengguna biasa tetap bebas melihat profil publik.
-    await assertAdminRegionForKomunitas(this.prisma, user, membership.komunitasId);
+    // Admin global: REGIONAL_ADMIN luar wilayah 403, tanpa wilayah 403, Super Admin lolos.
+    // Keputusan pemilik 17 Des (7a, S1): pengguna biasa hanya melihat profil anggota komunitas yang SAMA (anggota aktif atau staf
+    // komunitas itu) atau profilnya sendiri; lintas komunitas 403.
+    if (user.globalRole) {
+      await assertAdminRegionForKomunitas(this.prisma, user, membership.komunitasId);
+    } else if (
+      !user.memberships.some((m) => m.komunitasId === membership.komunitasId) &&
+      !(user.inactiveMemberships ?? []).some((m) => m.membershipId === membershipId)
+    ) {
+      throw new ForbiddenException('Profil ini hanya dapat dilihat sesama anggota komunitasnya');
+    }
 
     const [pointsAgg, txAgg, recent, globalRank, komunitasRank] = await Promise.all([
       this.prisma.pointsLedgerEntry.aggregate({ where: { type: 'EARN', membershipId }, _sum: { points: true } }),

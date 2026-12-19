@@ -99,8 +99,8 @@ describe('UA02: hanya komunitas APPROVED yang tampil publik dan bisa dilamar', (
     const seen: unknown[] = [];
     const controller = new KomunitasController({ list: (q: unknown) => seen.push(q) } as never, null as never);
     const anggota = authUser('u-anggota', []);
-    controller.list(anggota, undefined, 'PENDING' as never);
-    controller.list(await makeAdmin(), undefined, 'PENDING' as never);
+    controller.list(anggota, { verificationStatus: 'PENDING' });
+    controller.list(await makeAdmin(), { verificationStatus: 'PENDING' });
     assert.equal((seen[0] as { publicOnly: boolean }).publicOnly, true);
     assert.equal((seen[1] as { publicOnly: boolean }).publicOnly, false);
   });
@@ -140,7 +140,7 @@ describe('UA02: hanya komunitas APPROVED yang tampil publik dan bisa dilamar', (
     const ma = await makeMembership(prisma, a.id, approved.id);
     const mb = await makeMembership(prisma, b.id, pending.id);
     const mc = await makeMembership(prisma, c.id, suspended.id);
-    const ids = await allAnggotaBoardMemberships(authUser('u-lihat', []));
+    const ids = await allAnggotaBoardMemberships(authUser('u-lihat', [], 'SUPER_ADMIN'));
     assert.ok(ids.includes(ma.id));
     assert.ok(!ids.includes(mb.id), 'anggota komunitas PENDING tidak diperingkat');
     assert.ok(!ids.includes(mc.id), 'anggota komunitas disuspend tidak diperingkat');

@@ -269,6 +269,7 @@ describe('O9: event (admin)', () => {
     assert.deepEqual(up.d.pointsReward, { from: 20, to: 30 });
 
     const part = await prisma.eventParticipant.create({ data: { eventId: ev.id, membershipId: wm.id } });
+    await prisma.event.update({ where: { id: ev.id }, data: { startsAt: new Date(Date.now() - 60_000) } }); // L7: setelah event mulai
     await events.setParticipantQualification(ev.id, part.id, true, actor);
     const q = await one('EventParticipant', part.id, 'EVENT_PARTICIPANT_QUALIFICATION_SET');
     assert.equal(q.komunitasId, k.id);

@@ -14,6 +14,7 @@ import type { AuthUser, PaginatedData, SavingsBalance, SavingsLedgerEntrySummary
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertAdminRegionForKomunitas } from '../common/super-admin';
+import { membershipsUntukBaca } from '../common/membership-baca';
 import { assertBatasPencairan, assertKomunitasUangTerbuka } from '../common/komunitas-ditangguhkan';
 import { SAVINGS_LOCK_PREFIX, nextBalance } from './savings-chain';
 import { isSavingsLedgerWriteEnabled } from './savings-flag';
@@ -60,7 +61,8 @@ export class SavingsService {
       if (target) await assertAdminRegionForKomunitas(this.prisma, user, target.komunitasId);
       return;
     }
-    if (user.memberships.some((m) => m.membershipId === membershipId)) return;
+    // Keanggotaan nonaktif tetap boleh membaca bukunya sendiri (keputusan 3a); aksi tulis ditolak di JwtAuthGuard dan tiap service.
+    if (membershipsUntukBaca(user).some((m) => m.membershipId === membershipId)) return;
     const membership = await this.prisma.komunitasMembership.findUnique({ where: { id: membershipId } });
     if (!membership) throw new NotFoundException('Keanggotaan tidak ditemukan');
     const isStaff = user.memberships.some(
@@ -156,11 +158,10 @@ export class SavingsService {
       throw new BadRequestException('Komunitas ini menggunakan mode Poin saja sehingga penarikan tabungan rupiah tidak aktif');
     }
 
-    const isStaff = user.memberships.some(
-      (m) => m.komunitasId === membership.komunitasId && (m.role === 'PETUGAS' || m.role === 'PENGURUS')
-    );
-    if (!isStaff) throw new ForbiddenException('Hanya petugas atau pencatat komunitas anggota ini yang dapat mencatat penarikan');
-    if (membership.userId === user.id) throw new ForbiddenException('Tidak dapat mencatat penarikan untuk diri sendiri');
+    // Keputusan pemilik 17 Des (2a): uang keluar hanya dicatat Pengurus komunitas anggota ini (Petugas dan Admin tidak).
+    const isPengurus = user.memberships.some((m) => m.komunitasId === membership.komunitasId && m.role === 'PENGURUS');
+    if (!isPengurus) throw new ForbiddenException('Penarikan saldo dicatat oleh Pengurus komunitas');
+    if (membership.userId === user.id) throw new BadRequestException('Tidak dapat mencatat penarikan untuk diri sendiri');
     // Pengurus tahap 2: komunitas ditangguhkan mengunci aksi uang; batas nominal pencairan per komunitas.
     await assertKomunitasUangTerbuka(this.prisma, membership.komunitasId);
     assertBatasPencairan(input.amount, membership.komunitas);
@@ -296,7 +297,7 @@ export class SavingsService {
 
     if (this.notifications) {
       const staff = await this.prisma.komunitasMembership.findMany({
-        where: { komunitasId: membership.komunitasId, role: { in: ['PENGURUS', 'PETUGAS'] }, status: 'ACTIVE' },
+        where: { komunitasId: membership.komunitasId, role: 'PENGURUS', status: 'ACTIVE' },
         select: { userId: true }
       });
       for (const staffUserId of new Set(staff.map((s) => s.userId))) {
@@ -345,9 +346,9 @@ export class SavingsService {
   }
 
   async listKomunitasWithdrawalRequests(user: AuthUser, komunitasId: string, status?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED') {
-    const isStaff =
-      !!user.globalRole || user.memberships.some((m) => m.komunitasId === komunitasId && (m.role === 'PENGURUS' || m.role === 'PETUGAS'));
-    if (!isStaff) throw new ForbiddenException('Hanya petugas atau pencatat komunitas yang dapat melihat antrean pengajuan pencairan');
+    // Keputusan pemilik 17 Des (2a): antrean pencairan hanya DILIHAT Pengurus komunitas dan Admin (sewilayah); Petugas tidak melihat. Memproses (setujui/tolak) hanya Pengurus komunitas itu (lihat resolveWithdrawalRequest).
+    const isPengurus = !!user.globalRole || user.memberships.some((m) => m.komunitasId === komunitasId && m.role === 'PENGURUS');
+    if (!isPengurus) throw new ForbiddenException('Hanya Pengurus komunitas yang dapat melihat antrean pengajuan pencairan');
     await assertAdminRegionForKomunitas(this.prisma, user, komunitasId);
 
     const rows = await this.prisma.savingsWithdrawalRequest.findMany({
@@ -398,8 +399,9 @@ export class SavingsService {
     });
     if (!req) throw new NotFoundException('Pengajuan pencairan tidak ditemukan');
 
-    const isStaff = user.memberships.some((m) => m.komunitasId === req.komunitasId && (m.role === 'PENGURUS' || m.role === 'PETUGAS'));
-    if (!isStaff) throw new ForbiddenException('Hanya petugas atau pencatat komunitas ini yang dapat memproses pengajuan pencairan');
+    // Keputusan pemilik 17 Des (2a): HANYA Pengurus komunitas ini yang memproses pencairan. Admin boleh melihat antrean (list), tidak memproses.
+    const isPengurus = user.memberships.some((m) => m.komunitasId === req.komunitasId && m.role === 'PENGURUS');
+    if (!isPengurus) throw new ForbiddenException('Pencairan diproses oleh Pengurus komunitas');
     if (req.membership.userId === user.id) {
       throw new ForbiddenException('Tidak dapat memproses pengajuan pencairan milik Anda sendiri');
     }
@@ -408,6 +410,9 @@ export class SavingsService {
 
     if (dto.status === 'REJECTED') {
       const reason = dto.reason?.trim() || null;
+      // M5: alasan wajib saat menolak (1-300 karakter).
+      if (!reason) throw new BadRequestException('Alasan penolakan wajib diisi');
+      if (reason.length > 300) throw new BadRequestException('Alasan penolakan maksimal 300 karakter');
       const updated = await this.prisma.$transaction(async (tx) => {
         await this.lockBook(tx, req.membershipId);
         const current = await tx.savingsWithdrawalRequest.findUniqueOrThrow({ where: { id: requestId } });

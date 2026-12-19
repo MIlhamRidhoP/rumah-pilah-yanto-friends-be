@@ -3,9 +3,11 @@ import type { Response } from 'express';
 import { CatalogItemStatus, WasteCatalogCategory } from '@green-community/database';
 import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { PerluStaf, PerluStafGuard } from '../common/guards/perlu-staf.guard';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CreateCatalogItemDto } from './dto/create-catalog-item.dto';
 import { UpdateCatalogItemDto } from './dto/update-catalog-item.dto';
+import { ListCatalogQueryDto, PriceHistoryQueryDto } from './dto/list-catalog-query.dto';
 import { UpdatePriceDto } from './dto/update-price.dto';
 import { ImportCatalogDto } from './dto/import-catalog.dto';
 import { WasteCatalogAdminService } from './waste-catalog-admin.service';
@@ -30,33 +32,25 @@ export class WasteCatalogController {
     res.send(t.csv);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: [], admin: true, pesan: 'Hanya Super Admin yang dapat mengimpor katalog acuan platform' })
   @Post('import')
   importCsv(@Body() dto: ImportCatalogDto, @CurrentUser() user: AuthUser) {
     return this.adminService.importCsv(dto.csv, dto.mode, user);
   }
 
   @Get()
-  list(
-    @CurrentUser() user: AuthUser,
-    @Query('komunitasId') komunitasId?: string,
-    @Query('category') category?: WasteCatalogCategory,
-    @Query('status') status?: CatalogItemStatus,
-    @Query('search') search?: string,
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string
-  ) {
+  list(@CurrentUser() user: AuthUser, @Query() query: ListCatalogQueryDto) {
     return this.wasteCatalogService.list(
       {
-        komunitasId,
-        category,
-        status,
-        search,
-        sortBy,
-        sortOrder,
-        page: page ? Number(page) : undefined,
-        pageSize: pageSize ? Number(pageSize) : undefined
+        komunitasId: query.komunitasId,
+        category: query.category as WasteCatalogCategory | undefined,
+        status: query.status as CatalogItemStatus | undefined,
+        search: query.search,
+        sortBy: query.sortBy,
+        sortOrder: query.sortOrder,
+        page: query.page,
+        pageSize: query.pageSize
       },
       user
     );
@@ -67,27 +61,37 @@ export class WasteCatalogController {
     return this.wasteCatalogService.detail(id, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola katalog' })
   @Post()
   create(@Body() dto: CreateCatalogItemDto, @CurrentUser() user: AuthUser) {
     return this.wasteCatalogService.create(dto, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola katalog' })
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateCatalogItemDto, @CurrentUser() user: AuthUser) {
     return this.wasteCatalogService.update(id, dto, user);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola katalog' })
   @Patch(':id/price')
   updatePrice(@Param('id') id: string, @Body() dto: UpdatePriceDto, @CurrentUser() user: AuthUser) {
     return this.wasteCatalogService.updatePrice(id, dto, user);
   }
 
   // `reason` (body, opsional) wajib bila pelaku Admin global dan item milik komunitas (Admin A3).
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola katalog' })
   @Delete(':id/price-schedule')
   cancelScheduledPrice(@Param('id') id: string, @CurrentUser() user: AuthUser, @Body() dto?: { reason?: string }) {
     return this.wasteCatalogService.cancelScheduledPrice(id, user, dto?.reason);
   }
 
+  @UseGuards(PerluStafGuard)
+  @PerluStaf({ roles: ['PENGURUS'], admin: true, pesan: 'Hanya Pengurus atau Admin yang dapat mengelola katalog' })
   @Delete(':id')
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser, @Body() dto?: { reason?: string }) {
     return this.wasteCatalogService.remove(id, user, dto?.reason);
@@ -105,7 +109,7 @@ export class WasteCatalogController {
   }
 
   @Get(':id/price-history')
-  priceHistory(@Param('id') id: string, @CurrentUser() user: AuthUser, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    return this.wasteCatalogService.priceHistory(id, user, page ? Number(page) : undefined, pageSize ? Number(pageSize) : undefined);
+  priceHistory(@Param('id') id: string, @CurrentUser() user: AuthUser, @Query() query: PriceHistoryQueryDto) {
+    return this.wasteCatalogService.priceHistory(id, user, query.page, query.pageSize);
   }
 }

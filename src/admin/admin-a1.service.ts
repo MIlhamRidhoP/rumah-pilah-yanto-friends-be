@@ -3,6 +3,7 @@ import type { Prisma } from '@green-community/database';
 import type { AuthUser } from '@green-community/types';
 import { komunitasInRegion, regionScopeForActor, assertNotAdminWilayah } from '../common/admin-wilayah';
 import { assertAdminRegionForKomunitas } from '../common/super-admin';
+import { parseTanggalQuery } from '../common/query-validasi';
 import {
   ANOMALY_RULES_BOUNDS,
   ANOMALY_RULES_DEFAULT,
@@ -17,6 +18,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { countedWeightLineWhere, round2, startOfMonthWib, WIB_OFFSET_MS } from '../common/report-metrics';
 import type { CancelReviewBulkDto, ReviewBulkDto } from './dto/admin-a1.dto';
 import { parseRangeOrMonth } from './admin-range';
+import { ulangBilaBentrokUnik } from '../common/retry-unik';
 
 export const MAP_TIERS = ['NOL', 'RENDAH', 'SEDANG', 'TINGGI'] as const;
 const DAY_MS = 86_400_000;
@@ -118,24 +120,26 @@ export class AdminA1Service {
     const next: AnomalyRules = { ...before };
     for (const k of given) (next as unknown as Record<string, number | null>)[k] = parseAnomalyRuleValue(k, body[k]);
     const changed = given.filter((k) => before[k] !== next[k]);
-    await this.prisma.$transaction(async (tx) => {
-      await tx.appSetting.upsert({
-        where: { key: ANOMALY_RULES_SETTING_KEY },
-        create: { key: ANOMALY_RULES_SETTING_KEY, value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id },
-        update: { value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id }
-      });
-      if (changed.length) {
-        await tx.auditLog.create({
-          data: {
-            actorId: actor.id,
-            action: 'ANOMALY_RULES_UPDATED',
-            entityType: 'AppSetting',
-            entityId: ANOMALY_RULES_SETTING_KEY,
-            diff: Object.fromEntries(changed.map((k) => [k, { from: before[k], to: next[k] }])) as Prisma.InputJsonValue
-          }
+    await ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        await tx.appSetting.upsert({
+          where: { key: ANOMALY_RULES_SETTING_KEY },
+          create: { key: ANOMALY_RULES_SETTING_KEY, value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id },
+          update: { value: next as unknown as Prisma.InputJsonValue, updatedById: actor.id }
         });
-      }
-    });
+        if (changed.length) {
+          await tx.auditLog.create({
+            data: {
+              actorId: actor.id,
+              action: 'ANOMALY_RULES_UPDATED',
+              entityType: 'AppSetting',
+              entityId: ANOMALY_RULES_SETTING_KEY,
+              diff: Object.fromEntries(changed.map((k) => [k, { from: before[k], to: next[k] }])) as Prisma.InputJsonValue
+            }
+          });
+        }
+      })
+    );
     return this.getRules(actor);
   }
 
@@ -147,8 +151,8 @@ export class AdminA1Service {
    */
   async komunitasMap(actor: AuthUser, query: { dateFrom?: string; dateTo?: string } = {}, now = new Date()) {
     const region = await regionScopeForActor(this.prisma, actor.id);
-    const from = query.dateFrom ? new Date(query.dateFrom) : new Date(now.getTime() - 30 * DAY_MS);
-    const to = query.dateTo ? new Date(query.dateTo) : now;
+    const from = query.dateFrom ? parseTanggalQuery(query.dateFrom, 'dateFrom') : new Date(now.getTime() - 30 * DAY_MS);
+    const to = query.dateTo ? parseTanggalQuery(query.dateTo, 'dateTo') : now;
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new BadRequestException('Tanggal tidak valid');
     const base: Prisma.KomunitasWhereInput = { deletedAt: null, ...(region ? komunitasInRegion(region) : {}) };
     const cutoff = new Date(now.getTime() - PENDING_OLDER_THAN_DAYS * DAY_MS);

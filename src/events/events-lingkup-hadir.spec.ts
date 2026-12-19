@@ -222,6 +222,9 @@ describe('penanda Hadir (dicatat staf)', () => {
     await rejects403(service.setParticipantQualification(e.id, peserta.id, true, b.pengurus));
     assert.equal((await service.detail(e.id, a.auth)).attended, false);
 
+    // L7: sebelum event mulai, centang hadir ditolak.
+    await assert.rejects(service.setParticipantQualification(e.id, peserta.id, true, a.pengurus), /belum dimulai/);
+    await prisma.event.update({ where: { id: e.id }, data: { startsAt: new Date(Date.now() - 60_000) } });
     await service.setParticipantQualification(e.id, peserta.id, true, a.pengurus);
     const d = await service.detail(e.id, a.auth);
     assert.equal(d.attended, true);

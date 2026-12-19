@@ -1,4 +1,4 @@
-import { IsEmail, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 import { NormalizeEmail } from '../../common/email';
 
 export class LoginDto {
@@ -8,5 +8,6 @@ export class LoginDto {
 
   @IsString()
   @MinLength(3)
+  @MaxLength(128, { message: 'Kata sandi terlalu panjang' })
   password!: string;
 }

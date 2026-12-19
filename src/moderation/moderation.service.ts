@@ -1,4 +1,13 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional
+} from '@nestjs/common';
 import type { Prisma } from '@green-community/database';
 import { komunitasInRegion, regionScopeForActor } from '../common/admin-wilayah';
 import { assertAdminRegionForKomunitas } from '../common/super-admin';
@@ -8,6 +17,7 @@ import { notifyPengurusAdminChange, withAdminMark } from '../common/admin-ubah-d
 import type { AuthUser } from '@green-community/types';
 import { CommunityFeedService } from '../community-feed/community-feed.service';
 import { MODERATION_STANDARD_REASONS, visibleModerationReason } from './moderation.constants';
+import { ilikeContains } from '../common/teks-like';
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -153,7 +163,7 @@ export class ModerationService {
       });
     }
     if (search) {
-      const like = { contains: search, mode: 'insensitive' as const };
+      const like = ilikeContains(search);
       const [posts, comments, ratings] = await Promise.all([
         this.prisma.communityPost.findMany({ where: { content: like }, select: { id: true } }),
         this.prisma.postComment.findMany({ where: { content: like }, select: { id: true } }),
@@ -356,7 +366,7 @@ export class ModerationService {
       ...(status ? { status } : {}),
       ...(komunitasId ? { komunitasId } : {}),
       ...(region && !komunitasId ? { OR: [{ komunitasId: null }, { komunitas: komunitasInRegion(region) }] } : {}),
-      ...(search ? { content: { contains: search, mode: 'insensitive' as const } } : {})
+      ...(search ? { content: ilikeContains(search) } : {})
     };
 
     const order = sortOrder ?? 'desc';
@@ -381,7 +391,13 @@ export class ModerationService {
     return {
       items: posts.map((p) => {
         const { komunitas, _count, ...rest } = p;
-        return { ...rest, komunitasName: komunitas?.name ?? null, commentCount: _count.comments };
+        // removedByAuthor: REMOVED tanpa penanda moderator = dihapus penulisnya sendiri (tidak bisa ditayangkan kembali oleh Admin).
+        return {
+          ...rest,
+          komunitasName: komunitas?.name ?? null,
+          commentCount: _count.comments,
+          removedByAuthor: p.status === 'REMOVED' && !p.moderatedById
+        };
       }),
       total,
       page,
@@ -409,7 +425,7 @@ export class ModerationService {
     await this.assertKomunitasInRegion(actorId, post.komunitasId);
 
     const { komunitas, ...rest } = post;
-    return { ...rest, komunitasName: komunitas?.name ?? null };
+    return { ...rest, komunitasName: komunitas?.name ?? null, removedByAuthor: post.status === 'REMOVED' && !post.moderatedById };
   }
 
   async createPost(authorId: string, dto: { komunitasId?: string; content: string; mediaUrls?: string[] }) {
@@ -441,12 +457,16 @@ export class ModerationService {
   ) {
     const existing = await this.prisma.communityPost.findUnique({
       where: { id },
-      select: { id: true, status: true, content: true, mediaUrls: true, authorId: true, komunitasId: true }
+      select: { id: true, status: true, content: true, mediaUrls: true, authorId: true, komunitasId: true, moderatedById: true }
     });
     if (!existing) {
       throw new NotFoundException('Post tidak ditemukan');
     }
     await this.assertKomunitasInRegion(moderatorId, existing.komunitasId);
+    // Post REMOVED tanpa penanda moderator = dihapus penulisnya sendiri; tidak boleh ditayangkan lagi (sama dengan restorePost).
+    if (existing.status === 'REMOVED' && dto.status === 'APPROVED' && !existing.moderatedById) {
+      throw new ConflictException('Postingan ini dihapus oleh penulisnya dan tidak dapat ditampilkan kembali.');
+    }
     const reason = dto.reason?.trim() || null;
     const diff: Record<string, { from: unknown; to: unknown }> = {};
     if (dto.content !== undefined && dto.content !== existing.content) diff.content = { from: existing.content, to: dto.content };
@@ -489,6 +509,57 @@ export class ModerationService {
     });
     if (removed) await this.notifyPostRemoved(id, existing.authorId, reporterIds, reason);
     return result;
+  }
+
+  /**
+   * M7: Admin (sewilayah) menayangkan kembali post yang disembunyikan (status REMOVED menjadi APPROVED). Alasan wajib 5-300 karakter,
+   * dicatat di AuditLog `MODERATION_POST_RESTORE`; penulis diberi tahu. Sematan yang dulu dilepas tidak dikembalikan.
+   */
+  async restorePost(id: string, reason: string, moderatorId?: string) {
+    const existing = await this.prisma.communityPost.findUnique({
+      where: { id },
+      select: { id: true, status: true, authorId: true, komunitasId: true, moderationReason: true, moderatedById: true }
+    });
+    if (!existing) throw new NotFoundException('Post tidak ditemukan');
+    await this.assertKomunitasInRegion(moderatorId, existing.komunitasId);
+    // Hanya post yang disembunyikan moderator (Admin/Pengurus menyetel moderatedById) yang bisa dipulihkan; hapus-oleh-penulis tidak.
+    if (existing.status === 'REMOVED' && !existing.moderatedById) {
+      throw new ConflictException('Postingan ini dihapus oleh penulisnya dan tidak dapat ditampilkan kembali.');
+    }
+    const why = reason?.trim() ?? '';
+    if (why.length < 5) throw new BadRequestException('Alasan minimal 5 karakter');
+    if (why.length > 300) throw new BadRequestException('Alasan maksimal 300 karakter');
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.communityPost.updateMany({
+        where: { id, status: 'REMOVED', moderatedById: { not: null } },
+        data: { status: 'APPROVED', moderatedById: null, moderatedAt: null, moderationReason: null }
+      });
+      if (claimed.count !== 1) throw new ConflictException('Post ini tidak sedang disembunyikan');
+      await tx.auditLog.create({
+        data: {
+          actorId: moderatorId ?? null,
+          action: 'MODERATION_POST_RESTORE',
+          entityType: 'CommunityPost',
+          entityId: id,
+          komunitasId: existing.komunitasId,
+          diff: { status: { from: 'REMOVED', to: 'APPROVED' }, reason: why, previousReason: existing.moderationReason }
+        }
+      });
+    });
+    if (this.notifications && existing.authorId && existing.authorId !== moderatorId) {
+      try {
+        await this.notifications.notify(
+          existing.authorId,
+          'MODERATION',
+          'Post Anda ditampilkan kembali',
+          `Moderator menampilkan kembali post Anda. Catatan: ${why}`,
+          { postId: id }
+        );
+      } catch (err) {
+        this.logger.error(`Gagal mengirim notifikasi pemulihan post ${id}: ${(err as Error).message}`);
+      }
+    }
+    return { id, status: 'APPROVED' as const, hidden: false as const };
   }
 
   /**

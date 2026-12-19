@@ -14,6 +14,7 @@ import {
   round2,
   startOfMonthWib
 } from '../common/report-metrics';
+import { ilikeEquals } from '../common/teks-like';
 
 function toNumber(value: unknown): number {
   return value === null || value === undefined ? 0 : Number(value);
@@ -81,7 +82,7 @@ export class DashboardService {
           where: {
             deletedAt: null,
             verificationStatus: { in: ['PENDING', 'REVIEW'] },
-            ...(region ? { kecamatan: { equals: region, mode: 'insensitive' as const } } : {})
+            ...(region ? { kecamatan: ilikeEquals(region) } : {})
           }
         }),
         this.prisma.komunitas.findMany({
@@ -260,7 +261,7 @@ export class DashboardService {
       where: {
         deletedAt: null,
         ...(r ? { createdAt: { gte: r.from, lte: r.to } } : {}),
-        ...(region ? { komunitas: { kecamatan: { equals: region, mode: 'insensitive' as const } } } : {})
+        ...(region ? { komunitas: { kecamatan: ilikeEquals(region) } } : {})
       },
       orderBy: { createdAt: 'desc' },
       take: 10,

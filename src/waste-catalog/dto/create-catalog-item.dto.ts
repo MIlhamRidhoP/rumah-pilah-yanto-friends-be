@@ -27,7 +27,8 @@ export class CreateCatalogItemDto {
 
   @IsOptional()
   @IsInt({ message: 'Harga harus berupa bilangan bulat rupiah' })
-  @Min(0, { message: 'Harga tidak boleh kurang dari 0' })
+  // M6: harga yang diisi saat membuat jenis langsung ACTIVE, jadi harus > 0 (kosongkan untuk status menunggu harga).
+  @Min(1, { message: 'Harga harus lebih dari Rp 0' })
   @Max(DECIMAL_12_2_MAX, { message: 'Harga terlalu besar' })
   currentPrice?: number;
 

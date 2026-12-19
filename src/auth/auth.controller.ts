@@ -3,7 +3,7 @@ import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { AuthUser } from '@green-community/types';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AllowMustChangePassword, JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { AUTH_THROTTLE } from './auth-throttle';
+import { AUTH_THROTTLE, LoginIpThrottlerGuard, trackerLoginAkun } from './auth-throttle';
 import { AuthService } from './auth.service';
 import { deviceContextFromRequest } from './device-context';
 import { ChangePasswordDto } from './dto/change-password.dto';
@@ -33,8 +33,8 @@ export class AuthController {
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: AUTH_THROTTLE.verifyEmail })
   @Post('verify-email')
-  verifyEmail(@Body() dto: VerifyEmailDto) {
-    return this.authService.verifyEmail(dto.email, dto.otp);
+  verifyEmail(@Body() dto: VerifyEmailDto, @Req() req: { ip?: string }) {
+    return this.authService.verifyEmail(dto.email, dto.otp, req.ip);
   }
 
   @UseGuards(ThrottlerGuard)
@@ -44,8 +44,8 @@ export class AuthController {
     await this.authService.resendVerification(dto.email);
   }
 
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: AUTH_THROTTLE.login })
+  @UseGuards(LoginIpThrottlerGuard, ThrottlerGuard)
+  @Throttle({ default: { ...AUTH_THROTTLE.login, getTracker: trackerLoginAkun } })
   @Post('login')
   login(@Body() dto: LoginDto, @Req() req: Parameters<typeof deviceContextFromRequest>[0]) {
     return this.authService.login(dto.email, dto.password, deviceContextFromRequest(req));
@@ -61,8 +61,8 @@ export class AuthController {
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: AUTH_THROTTLE.verifyOtp })
   @Post('verify-otp')
-  verifyOtp(@Body() dto: VerifyOtpDto) {
-    return this.authService.verifyOtp(dto.email, dto.otp);
+  verifyOtp(@Body() dto: VerifyOtpDto, @Req() req: { ip?: string }) {
+    return this.authService.verifyOtp(dto.email, dto.otp, req.ip);
   }
 
   @UseGuards(ThrottlerGuard)

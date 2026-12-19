@@ -5,6 +5,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'crypto';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
 import { SavingsService } from './savings.service';
 import {
@@ -36,7 +37,11 @@ async function setup(opts: { minDeposits?: number; balance?: number; deposits?: 
     await prisma.$transaction((tx) => on.appendEntry(tx, { membershipId: anggota.id, type: 'SALDO_AWAL', amount: opts.balance! }));
   }
   const petugasAuth = authUser(petugasUser.id, [{ membershipId: petugas.id, komunitasId: komunitas.id, role: 'PETUGAS' }]);
-  return { komunitas, anggotaUser, anggota, petugasUser, petugas, petugasAuth };
+  // Keputusan 2a: uang keluar hanya dicatat Pengurus komunitas itu.
+  const pengurusUser = await makeUser(prisma);
+  const pengurus = await makeMembership(prisma, pengurusUser.id, komunitas.id, 'PENGURUS');
+  const pengurusAuth = authUser(pengurusUser.id, [{ membershipId: pengurus.id, komunitasId: komunitas.id, role: 'PENGURUS' }]);
+  return { komunitas, anggotaUser, anggota, petugasUser, petugas, petugasAuth, pengurusUser, pengurus, pengurusAuth };
 }
 
 const req = (amount: number, requestId = randomUUID()) => ({ amount, requestId });
@@ -55,9 +60,9 @@ describe('SavingsService.withdraw (Task 3)', () => {
 
   it('withdraw_menolak_saldo_tak_cukup', async () => {
     const c = await setup({ minDeposits: 0, balance: 10000 });
-    await assert.rejects(on.withdraw(c.petugasAuth, c.anggota.id, req(10001)), /Saldo tidak cukup/);
+    await assert.rejects(on.withdraw(c.pengurusAuth, c.anggota.id, req(10001)), /Saldo tidak cukup/);
     assert.equal(await balanceOf(c.anggota.id), 10000);
-    const ok = await on.withdraw(c.petugasAuth, c.anggota.id, req(10000));
+    const ok = await on.withdraw(c.pengurusAuth, c.anggota.id, req(10000));
     assert.equal(ok.balance, 0, 'tepat sama dengan saldo boleh, hasilnya nol bukan negatif');
   });
 
@@ -65,13 +70,13 @@ describe('SavingsService.withdraw (Task 3)', () => {
     const c = await setup({ minDeposits: 0, balance: 100000 });
     // Dua permintaan 60000 dari saldo 100000: tepat satu lolos.
     const pair = await Promise.allSettled([
-      on.withdraw(c.petugasAuth, c.anggota.id, req(60000)),
-      on.withdraw(c.petugasAuth, c.anggota.id, req(60000))
+      on.withdraw(c.pengurusAuth, c.anggota.id, req(60000)),
+      on.withdraw(c.pengurusAuth, c.anggota.id, req(60000))
     ]);
     assert.equal(pair.filter((r) => r.status === 'fulfilled').length, 1, 'tepat satu yang lolos');
     assert.equal(await balanceOf(c.anggota.id), 40000, 'saldo tidak pernah negatif');
     // Sepuluh permintaan 15000 serentak dari saldo 40000: tepat dua lolos (30000), sisa 10000, rantai utuh.
-    const burst = await Promise.allSettled(Array.from({ length: 10 }, () => on.withdraw(c.petugasAuth, c.anggota.id, req(15000))));
+    const burst = await Promise.allSettled(Array.from({ length: 10 }, () => on.withdraw(c.pengurusAuth, c.anggota.id, req(15000))));
     assert.equal(burst.filter((r) => r.status === 'fulfilled').length, 2);
     assert.equal(await balanceOf(c.anggota.id), 10000);
     const rows = await prisma.savingsLedgerEntry.findMany({ where: { membershipId: c.anggota.id }, orderBy: { seq: 'asc' } });
@@ -86,33 +91,33 @@ describe('SavingsService.withdraw (Task 3)', () => {
   it('withdraw_requestId_sama_tidak_menggandakan', async () => {
     const c = await setup({ minDeposits: 0, balance: 100000 });
     const r = req(30000);
-    const first = await on.withdraw(c.petugasAuth, c.anggota.id, r);
-    const second = await on.withdraw(c.petugasAuth, c.anggota.id, r);
+    const first = await on.withdraw(c.pengurusAuth, c.anggota.id, r);
+    const second = await on.withdraw(c.pengurusAuth, c.anggota.id, r);
     assert.equal(first.replayed, false);
     assert.equal(second.replayed, true);
     assert.equal(second.entry.id, first.entry.id);
     assert.equal(await balanceOf(c.anggota.id), 70000);
     // Dua pengiriman BERSAMAAN dengan requestId sama juga hanya menjadi satu baris.
     const r2 = req(10000);
-    await Promise.all([on.withdraw(c.petugasAuth, c.anggota.id, r2), on.withdraw(c.petugasAuth, c.anggota.id, r2)]);
+    await Promise.all([on.withdraw(c.pengurusAuth, c.anggota.id, r2), on.withdraw(c.pengurusAuth, c.anggota.id, r2)]);
     assert.equal(await balanceOf(c.anggota.id), 60000);
   });
 
   it('withdraw_requestId_sama_nominal_beda_ditolak', async () => {
     const c = await setup({ minDeposits: 0, balance: 100000 });
     const id = randomUUID();
-    await on.withdraw(c.petugasAuth, c.anggota.id, req(30000, id));
-    await assert.rejects(on.withdraw(c.petugasAuth, c.anggota.id, req(40000, id)), /nominal berbeda/);
+    await on.withdraw(c.pengurusAuth, c.anggota.id, req(30000, id));
+    await assert.rejects(on.withdraw(c.pengurusAuth, c.anggota.id, req(40000, id)), /nominal berbeda/);
     assert.equal(await balanceOf(c.anggota.id), 70000);
   });
 
   it('withdraw_requestId_sama_catatan_beda_ditolak', async () => {
     const c = await setup({ minDeposits: 0, balance: 100000 });
     const id = randomUUID();
-    await on.withdraw(c.petugasAuth, c.anggota.id, { ...req(30000, id), note: 'Tarik tunai' });
-    await assert.rejects(on.withdraw(c.petugasAuth, c.anggota.id, { ...req(30000, id), note: 'Catatan lain' }), /catatan berbeda/);
-    await assert.rejects(on.withdraw(c.petugasAuth, c.anggota.id, req(30000, id)), /catatan berbeda/, 'catatan dihilangkan juga konflik');
-    const same = await on.withdraw(c.petugasAuth, c.anggota.id, { ...req(30000, id), note: 'Tarik tunai' });
+    await on.withdraw(c.pengurusAuth, c.anggota.id, { ...req(30000, id), note: 'Tarik tunai' });
+    await assert.rejects(on.withdraw(c.pengurusAuth, c.anggota.id, { ...req(30000, id), note: 'Catatan lain' }), /catatan berbeda/);
+    await assert.rejects(on.withdraw(c.pengurusAuth, c.anggota.id, req(30000, id)), /catatan berbeda/, 'catatan dihilangkan juga konflik');
+    const same = await on.withdraw(c.pengurusAuth, c.anggota.id, { ...req(30000, id), note: 'Tarik tunai' });
     assert.equal(same.replayed, true, 'permintaan identik tetap diputar ulang tanpa menggandakan');
     assert.equal(await balanceOf(c.anggota.id), 70000);
   });
@@ -121,8 +126,8 @@ describe('SavingsService.withdraw (Task 3)', () => {
     const a = await setup({ minDeposits: 0, balance: 100000 });
     const b = await setup({ minDeposits: 0, balance: 100000 });
     const id = randomUUID();
-    const ra = await on.withdraw(a.petugasAuth, a.anggota.id, req(30000, id));
-    const rb = await on.withdraw(b.petugasAuth, b.anggota.id, req(50000, id));
+    const ra = await on.withdraw(a.pengurusAuth, a.anggota.id, req(30000, id));
+    const rb = await on.withdraw(b.pengurusAuth, b.anggota.id, req(50000, id));
     assert.equal(ra.replayed, false);
     assert.equal(rb.replayed, false, 'requestId yang sama pada keanggotaan LAIN adalah penarikan baru, bukan putar ulang atau konflik');
     assert.equal(await balanceOf(a.anggota.id), 70000);
@@ -131,9 +136,9 @@ describe('SavingsService.withdraw (Task 3)', () => {
 
   it('withdraw_menolak_bila_setoran_kurang_dari_N', async () => {
     const c = await setup({ minDeposits: 3, balance: 50000, deposits: 2 });
-    await assert.rejects(on.withdraw(c.petugasAuth, c.anggota.id, req(1000)), /perlu 3 kali setoran/);
+    await assert.rejects(on.withdraw(c.pengurusAuth, c.anggota.id, req(1000)), /perlu 3 kali setoran/);
     await makeDeposit(prisma, { komunitasId: c.komunitas.id, petugasMembershipId: c.petugas.id, anggotaMembershipId: c.anggota.id });
-    await on.withdraw(c.petugasAuth, c.anggota.id, req(1000));
+    await on.withdraw(c.pengurusAuth, c.anggota.id, req(1000));
     // Setoran belum terverifikasi tidak dihitung.
     const d = await setup({ minDeposits: 1, balance: 50000 });
     await makeDeposit(prisma, {
@@ -148,27 +153,27 @@ describe('SavingsService.withdraw (Task 3)', () => {
       anggotaMembershipId: d.anggota.id,
       status: 'REJECTED'
     });
-    await assert.rejects(on.withdraw(d.petugasAuth, d.anggota.id, req(1000)), /perlu 1 kali setoran/);
+    await assert.rejects(on.withdraw(d.pengurusAuth, d.anggota.id, req(1000)), /perlu 1 kali setoran/);
   });
 
   it('withdraw_requestId_sama_tetap_diputar_ulang_walau_setoran_berkurang_sesudahnya', async () => {
     const c = await setup({ minDeposits: 1, balance: 50000, deposits: 1 });
     const r = req(5000);
-    const first = await on.withdraw(c.petugasAuth, c.anggota.id, r);
+    const first = await on.withdraw(c.pengurusAuth, c.anggota.id, r);
     assert.equal(first.replayed, false);
     await prisma.wasteTransaction.deleteMany({ where: { anggotaMembershipId: c.anggota.id } });
-    const again = await on.withdraw(c.petugasAuth, c.anggota.id, r);
+    const again = await on.withdraw(c.pengurusAuth, c.anggota.id, r);
     assert.equal(again.replayed, true, 'permintaan ulang yang sama diputar ulang, bukan ditolak syarat N');
     assert.equal(await balanceOf(c.anggota.id), 45000);
     // Setoran dihapus tidak mengembalikan status: anggota yang sudah menjadi lama tetap bebas menarik.
-    const more = await on.withdraw(c.petugasAuth, c.anggota.id, req(1000));
+    const more = await on.withdraw(c.pengurusAuth, c.anggota.id, req(1000));
     assert.equal(more.replayed, false, 'sudah menjadi anggota lama, syarat tidak dihitung lagi');
   });
 
   it('withdraw_anggota_lama_tanpa_syarat_walau_setoran_nol', async () => {
     const c = await setup({ minDeposits: 12, balance: 50000, deposits: 0 });
     await prisma.komunitasMembership.update({ where: { id: c.anggota.id }, data: { withdrawExempt: true } });
-    const r = await on.withdraw(c.petugasAuth, c.anggota.id, req(1000));
+    const r = await on.withdraw(c.pengurusAuth, c.anggota.id, req(1000));
     assert.equal(r.balance, 49000);
     assert.equal((await on.getBalance(c.anggota.id)).withdrawRule.isNewMember, false);
   });
@@ -176,7 +181,7 @@ describe('SavingsService.withdraw (Task 3)', () => {
   it('withdraw_anggota_baru_5_setoran_ditolak_dengan_kemajuan', async () => {
     const c = await setup({ minDeposits: 12, balance: 50000, deposits: 5 });
     await assert.rejects(
-      on.withdraw(c.petugasAuth, c.anggota.id, req(1000)),
+      on.withdraw(c.pengurusAuth, c.anggota.id, req(1000)),
       /Anggota baru perlu 12 kali setoran terverifikasi sebelum menarik tabungan \(baru 5\)\./
     );
     assert.equal(await balanceOf(c.anggota.id), 50000);
@@ -195,27 +200,50 @@ describe('SavingsService.withdraw (Task 3)', () => {
       false,
       'membaca tidak menulis'
     );
-    const r = await on.withdraw(c.petugasAuth, c.anggota.id, req(1000));
+    const r = await on.withdraw(c.pengurusAuth, c.anggota.id, req(1000));
     assert.equal(r.balance, 49000);
     assert.equal((await prisma.komunitasMembership.findUniqueOrThrow({ where: { id: c.anggota.id } })).withdrawExempt, true);
   });
 
   it('withdraw_N_nol_berarti_tanpa_syarat', async () => {
     const c = await setup({ minDeposits: 0, balance: 5000, deposits: 0 });
-    const r = await on.withdraw(c.petugasAuth, c.anggota.id, req(5000));
+    const r = await on.withdraw(c.pengurusAuth, c.anggota.id, req(5000));
     assert.equal(r.balance, 0);
   });
 
   it('withdraw_menolak_untuk_diri_sendiri', async () => {
     const c = await setup({ minDeposits: 0, balance: 50000 });
-    // Orang yang sama punya keanggotaan ANGGOTA (buku yang ditarik) dan PETUGAS di komunitas yang sama.
-    const selfPetugas = await makeMembership(prisma, c.anggotaUser.id, c.komunitas.id, 'PETUGAS');
+    // Orang yang sama punya keanggotaan ANGGOTA (buku yang ditarik) dan PENGURUS di komunitas yang sama.
+    const selfPengurus = await makeMembership(prisma, c.anggotaUser.id, c.komunitas.id, 'PENGURUS');
     const selfAuth = authUser(c.anggotaUser.id, [
       { membershipId: c.anggota.id, komunitasId: c.komunitas.id, role: 'ANGGOTA' },
-      { membershipId: selfPetugas.id, komunitasId: c.komunitas.id, role: 'PETUGAS' }
+      { membershipId: selfPengurus.id, komunitasId: c.komunitas.id, role: 'PENGURUS' }
     ]);
-    await assert.rejects(on.withdraw(selfAuth, c.anggota.id, req(1000)), /diri sendiri/);
+    await assert.rejects(
+      on.withdraw(selfAuth, c.anggota.id, req(1000)),
+      (e: unknown) => e instanceof BadRequestException && /diri sendiri/.test(e.message)
+    );
     assert.equal(await balanceOf(c.anggota.id), 50000);
+  });
+
+  it('withdraw_hanya_pengurus_komunitas_itu_petugas_anggota_dan_pengurus_lain_403', async () => {
+    const c = await setup({ minDeposits: 0, balance: 50000 });
+    const lain = await setup({ minDeposits: 0 });
+    const anggotaAuth = authUser(c.anggotaUser.id, [{ membershipId: c.anggota.id, komunitasId: c.komunitas.id, role: 'ANGGOTA' }]);
+    for (const [nama, who] of [
+      ['petugas', c.petugasAuth],
+      ['anggota', anggotaAuth],
+      ['pengurus komunitas lain', lain.pengurusAuth]
+    ] as const) {
+      await assert.rejects(
+        on.withdraw(who, c.anggota.id, req(1000)),
+        (e: unknown) => e instanceof ForbiddenException && e.message === 'Penarikan saldo dicatat oleh Pengurus komunitas',
+        nama
+      );
+    }
+    assert.equal(await balanceOf(c.anggota.id), 50000);
+    await on.withdraw(c.pengurusAuth, c.anggota.id, req(1000));
+    assert.equal(await balanceOf(c.anggota.id), 49000);
   });
 
   it('withdraw_menghitung_setoran_dari_komunitas_lain', async () => {
@@ -226,7 +254,7 @@ describe('SavingsService.withdraw (Task 3)', () => {
     for (let i = 0; i < 2; i++) {
       await makeDeposit(prisma, { komunitasId: other.id, petugasMembershipId: otherPetugas.id, anggotaMembershipId: c.anggota.id });
     }
-    const r = await on.withdraw(c.petugasAuth, c.anggota.id, req(1000));
+    const r = await on.withdraw(c.pengurusAuth, c.anggota.id, req(1000));
     assert.equal(r.replayed, false);
   });
 
@@ -240,7 +268,7 @@ describe('SavingsService.withdraw (Task 3)', () => {
     for (let i = 0; i < 5; i++) {
       await makeDeposit(prisma, { komunitasId: other.id, petugasMembershipId: otherPetugas.id, anggotaMembershipId: second.id });
     }
-    await assert.rejects(on.withdraw(c.petugasAuth, c.anggota.id, req(1000)), /perlu 2 kali setoran/);
+    await assert.rejects(on.withdraw(c.pengurusAuth, c.anggota.id, req(1000)), /perlu 2 kali setoran/);
   });
 
   it('withdraw_memakai_N_komunitas_keanggotaan_bukan_lokasi_setoran', async () => {
@@ -251,23 +279,23 @@ describe('SavingsService.withdraw (Task 3)', () => {
     for (let i = 0; i < 2; i++) {
       await makeDeposit(prisma, { komunitasId: other.id, petugasMembershipId: otherPetugas.id, anggotaMembershipId: c.anggota.id });
     }
-    const r = await on.withdraw(c.petugasAuth, c.anggota.id, req(1000));
+    const r = await on.withdraw(c.pengurusAuth, c.anggota.id, req(1000));
     assert.equal(r.replayed, false, 'N=2 dari komunitas keanggotaan terpenuhi walau lokasi setoran ber-N=10');
   });
 
-  it('withdraw_hanya_petugas_atau_pengurus_komunitas_keanggotaan', async () => {
+  it('withdraw_hanya_pengurus_komunitas_keanggotaan', async () => {
     const c = await setup({ minDeposits: 0, balance: 50000 });
     // anggota lain di komunitas yang sama
     const peerUser = await makeUser(prisma);
     const peer = await makeMembership(prisma, peerUser.id, c.komunitas.id, 'ANGGOTA');
     const peerAuth = authUser(peerUser.id, [{ membershipId: peer.id, komunitasId: c.komunitas.id, role: 'ANGGOTA' }]);
-    await assert.rejects(on.withdraw(peerAuth, c.anggota.id, req(1000)), /Hanya petugas atau pencatat komunitas/);
+    await assert.rejects(on.withdraw(peerAuth, c.anggota.id, req(1000)), /Penarikan saldo dicatat oleh Pengurus komunitas/);
     // petugas komunitas LAIN
     const other = await makeKomunitas(prisma, 7);
     const foreignUser = await makeUser(prisma);
     const foreign = await makeMembership(prisma, foreignUser.id, other.id, 'PETUGAS');
     const foreignAuth = authUser(foreignUser.id, [{ membershipId: foreign.id, komunitasId: other.id, role: 'PETUGAS' }]);
-    await assert.rejects(on.withdraw(foreignAuth, c.anggota.id, req(1000)), /Hanya petugas atau pencatat komunitas/);
+    await assert.rejects(on.withdraw(foreignAuth, c.anggota.id, req(1000)), /Penarikan saldo dicatat oleh Pengurus komunitas/);
     assert.equal(await balanceOf(c.anggota.id), 50000);
     // pengurus komunitas yang sama boleh
     const pengurusUser = await makeUser(prisma);
@@ -289,6 +317,6 @@ describe('SavingsService.withdraw (Task 3)', () => {
       on.appendEntry(tx, { membershipId: c.anggota.id, type: 'KOREKSI', amount: -3000, allowNegativeResult: true })
     );
     assert.equal((await on.getBalance(c.anggota.id)).negative, true);
-    await assert.rejects(on.withdraw(c.petugasAuth, c.anggota.id, req(1)), /Saldo tidak cukup/);
+    await assert.rejects(on.withdraw(c.pengurusAuth, c.anggota.id, req(1)), /Saldo tidak cukup/);
   });
 });

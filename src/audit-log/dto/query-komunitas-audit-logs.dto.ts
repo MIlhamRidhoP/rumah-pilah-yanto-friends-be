@@ -1,5 +1,6 @@
 import { Transform, Type } from 'class-transformer';
-import { IsArray, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { QueryTanggalWaktu } from '../../common/query-validasi';
+import { IsArray, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 /** `action` boleh diulang (?action=A&action=B) atau dipisah koma (?action=A,B). */
 const toList = ({ value }: { value: unknown }): string[] | undefined => {
@@ -33,13 +34,11 @@ export class QueryKomunitasAuditLogsDto {
   actorId?: string;
 
   /** ISO 8601. Tanggal saja (YYYY-MM-DD) berarti awal hari UTC. */
-  @IsOptional()
-  @IsISO8601({}, { message: 'dateFrom harus berformat tanggal ISO 8601' })
+  @QueryTanggalWaktu('dateFrom harus berformat tanggal ISO 8601')
   dateFrom?: string;
 
   /** ISO 8601. Tanggal saja (YYYY-MM-DD) berarti akhir hari UTC (inklusif). */
-  @IsOptional()
-  @IsISO8601({}, { message: 'dateTo harus berformat tanggal ISO 8601' })
+  @QueryTanggalWaktu('dateTo harus berformat tanggal ISO 8601')
   dateTo?: string;
 
   /** Nama pelaku. */
@@ -52,6 +51,7 @@ export class QueryKomunitasAuditLogsDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100000)
   page?: number;
 
   @IsOptional()

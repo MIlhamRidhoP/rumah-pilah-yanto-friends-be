@@ -67,6 +67,8 @@ describe('UK11 pendaftaran event memakai keanggotaan Anggota', () => {
     const s = await scenario(true);
     const e = await makeEvent();
     const p = await service.register(e.id, { membershipId: s.pengurus.id }, s.auth);
+    // L7 (audit 17 Des): kehadiran baru bisa dicentang setelah event mulai.
+    await prisma.event.update({ where: { id: e.id }, data: { startsAt: new Date(Date.now() - 60_000) } });
     await service.setParticipantQualification(e.id, p.id, true, s.auth);
     emitted.length = 0;
     await service.awardPoints(e.id);
@@ -150,6 +152,8 @@ describe('UK11 pendaftaran event memakai keanggotaan Anggota', () => {
     const s = await scenario(true);
     const e = await makeEvent();
     const p = await service.register(e.id, { membershipId: s.anggota!.id }, s.auth);
+    // L7 (audit 17 Des): kehadiran baru bisa dicentang setelah event mulai.
+    await prisma.event.update({ where: { id: e.id }, data: { startsAt: new Date(Date.now() - 60_000) } });
     await service.setParticipantQualification(e.id, p.id, true, s.auth);
     emitted.length = 0;
 

@@ -1,8 +1,9 @@
-import { IsArray, IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsArray, IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { WasteFacility } from '@green-community/database';
 import { ACTIVE_WASTE_FACILITIES } from '@green-community/types';
 import { NormalizeEmail } from '../../common/email';
-import { IsPhoneId, Trim } from '../../common/validation';
+import { IsPhoneId, Trim, TanpaTandaKurung } from '../../common/validation';
+import { SandiBaru } from '../../common/sandi';
 
 // photoUrl is intentionally not part of this DTO: the community photo is uploaded in a
 // separate step (POST /komunitas/register/:komunitasId/upload-photo) after this endpoint
@@ -15,6 +16,7 @@ export class RegisterKomunitasDto {
   @IsString()
   @IsNotEmpty({ message: 'Nama komunitas wajib diisi' })
   @MaxLength(120, { message: 'Nama komunitas maksimal 120 karakter' })
+  @TanpaTandaKurung()
   komunitasName!: string;
 
   @Trim()
@@ -39,6 +41,7 @@ export class RegisterKomunitasDto {
   @IsString()
   @IsNotEmpty({ message: 'Nama narahubung wajib diisi' })
   @MaxLength(100, { message: 'Nama narahubung maksimal 100 karakter' })
+  @TanpaTandaKurung()
   contactName!: string;
 
   @Trim()
@@ -51,8 +54,7 @@ export class RegisterKomunitasDto {
   @IsEmail({}, { message: 'Format email tidak valid' })
   email!: string;
 
-  @IsString()
-  @MinLength(6)
+  @SandiBaru()
   password!: string;
 
   // ACTIVE_WASTE_FACILITIES excludes retired types (CAMPUR, LAIN_LAIN, BIJIH_PLASTIK) — a
