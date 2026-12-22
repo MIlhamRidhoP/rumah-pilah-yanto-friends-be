@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Prisma } from '@green-community/database';
+import { SUPER_ADMIN_EMAIL } from '@green-community/types';
 import type { AuthUser, KnowledgeContent, KnowledgeKind, PublicKnowledgeArticle, PublicKnowledgeListItem } from '@green-community/types';
 import { komunitasInRegion, regionScopeForActor } from '../common/admin-wilayah';
 import { adminReason, notifyPengurusAdminChange } from '../common/admin-ubah-data';
@@ -16,7 +17,7 @@ import { BulkArticleStatusDto, ReorderFaqItemDto } from './dto/bulk-article-stat
 import { SetStatusDto } from './dto/set-status.dto';
 import { UpdateArticleDto } from './dto/update-article.dto';
 import { buildSearchText, contentToPlainText, legacyBodyToContent, sanitizeContent } from './knowledge-blocks';
-import { escapeLike, ilikeContains } from '../common/teks-like';
+import { escapeLike, ilikeContains, ilikeEquals } from '../common/teks-like';
 
 /** B10 + F3: segmen rute statis di controller knowledge-hub yang tidak boleh dipakai sebagai slug artikel. */
 const RESERVED_SLUGS = new Set(['guide-codes', 'missing-guide-codes']);
@@ -321,6 +322,22 @@ export class KnowledgeHubService {
     return [...new Set(user.memberships.filter((m) => m.role === 'PENGURUS').map((m) => m.komunitasId))];
   }
 
+  /**
+   * Status konten yang boleh dibuka Pengurus di komunitasnya. Draft Pengurus lain tetap tersembunyi, tetapi draft buatan Admin terlihat:
+   * Admin tidak bisa mengubah konten komunitas (A4-D6), jadi hanya Pengurus yang dapat melanjutkan dan menayangkannya.
+   */
+  private async bolehDilihatPengurus(user: AuthUser): Promise<Prisma.KnowledgeArticleWhereInput[]> {
+    const admin = await this.prisma.user.findMany({
+      where: { OR: [{ globalRoles: { some: {} } }, { email: ilikeEquals(SUPER_ADMIN_EMAIL) }] },
+      select: { id: true }
+    });
+    return [
+      { status: { not: 'DRAFT' } },
+      { status: 'DRAFT', authorId: null },
+      { status: 'DRAFT', authorId: { in: [user.id, ...admin.map((a) => a.id)] } }
+    ];
+  }
+
   private assertCanManage(actor: AuthUser | null | undefined): { isAdmin: boolean; komunitasIds: string[] } {
     // G1 (PDF Ilham 7): permintaan tanpa pengguna aktif TIDAK pernah dianggap admin.
     if (!actor) {
@@ -406,11 +423,12 @@ export class KnowledgeHubService {
     }
     const pengurusIds = this.pengurusKomunitasIds(user);
     if (query.includeUnpublished && pengurusIds.length > 0) {
-      // PDF Ilham 7 & 7.1 (F3): pengurus mengelola konten komunitasnya; draft hanya terlihat penulis dan admin.
+      // PDF Ilham 7 & 7.1 (F3): pengurus mengelola konten komunitasnya; draft hanya terlihat penulis dan admin,
+      // kecuali draft buatan Admin (lihat `bolehDilihatPengurus`).
       const base: Prisma.KnowledgeArticleWhereInput = {
         komunitasId: { in: pengurusIds },
         ...(query.status ? { status: query.status } : {}),
-        OR: [{ status: { not: 'DRAFT' } }, { status: 'DRAFT', authorId: user.id }, { status: 'DRAFT', authorId: null }]
+        OR: await this.bolehDilihatPengurus(user)
       };
       const where = this.listWhere(base, query);
       const [rows, total] = await Promise.all([
@@ -434,7 +452,7 @@ export class KnowledgeHubService {
 
   async findBySlug(slug: string, user: AuthUser) {
     // Admin boleh membuka draft/arsip (pratinjau, editor) dan menerima baris lengkap; pengurus boleh membuka konten komunitasnya
-    // (draft hanya milik penulisnya sendiri); pengguna lain hanya yang TAYANG dan boleh mereka baca. Selain itu 404 (bukan 403).
+    // (draft hanya miliknya sendiri atau buatan Admin); pengguna lain hanya yang TAYANG dan boleh mereka baca. Selain itu 404 (bukan 403).
     if (user.globalRole) {
       const row = await this.prisma.knowledgeArticle.findFirst({ where: { slug }, include: { wasteCodes: { select: { code: true } } } });
       if (!row) throw new NotFoundException('Konten tidak ditemukan');
@@ -448,7 +466,7 @@ export class KnowledgeHubService {
         where: {
           slug,
           komunitasId: { in: pengurusIds },
-          OR: [{ status: { not: 'DRAFT' } }, { status: 'DRAFT', authorId: user.id }, { status: 'DRAFT', authorId: null }]
+          OR: await this.bolehDilihatPengurus(user)
         },
         include: { wasteCodes: { select: { code: true } } }
       });
@@ -675,6 +693,16 @@ export class KnowledgeHubService {
       wasteCodes: { create: codes.map((code) => ({ code })) }
     }));
     await this.recordAdminChange(created, actor, 'KNOWLEDGE_ARTICLE_CREATED', { status: created.status });
+    if (created.komunitasId && created.status === 'DRAFT') {
+      await notifyPengurusAdminChange(
+        this.prisma,
+        actor,
+        created.komunitasId,
+        `konten Pengetahuan ${created.title} (draf baru)`,
+        'periksa lalu tayangkan bila sudah sesuai',
+        { action: 'KNOWLEDGE_ARTICLE_CREATED', articleId: created.id }
+      );
+    }
     return (await this.toArticles([created]))[0];
   }
 

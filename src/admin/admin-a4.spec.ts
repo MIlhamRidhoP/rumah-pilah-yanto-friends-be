@@ -588,6 +588,29 @@ describe('A4 Pengetahuan', () => {
     assert.deepEqual(await knowledge.remove(pusat.id, superAdmin), { deleted: true, id: pusat.id });
   });
 
+  it('draf konten komunitas buatan Admin: Pengurus pemilik melihat, diberi tahu, dan menayangkan; komunitas lain dan warga tidak', async () => {
+    const draf = await newArticle(adminA, { status: 'DRAFT', komunitasId: kA.id });
+    const terlihat = async (u: Auth) =>
+      (await knowledge.list({ includeUnpublished: true, pageSize: 100 } as never, u)).items.some(
+        (i) => (i as { slug: string }).slug === draf.slug
+      );
+    assert.equal(await terlihat(pengurusA.auth), true);
+    assert.equal(await terlihat(pengurusC.auth), false);
+    assert.equal((await knowledge.findBySlug(draf.slug, pengurusA.auth)).slug, draf.slug);
+    await assert.rejects(() => knowledge.findBySlug(draf.slug, pengurusC.auth));
+    const kabar = (await notifFor(pengurusA.auth.id)).filter((n) => (n.metadata as { articleId?: string } | null)?.articleId === draf.id);
+    assert.equal(kabar.length, 1);
+    assert.match(kabar[0].body, /draf baru/);
+    assert.equal((await knowledge.setStatus(draf.id, { status: 'TAYANG' }, pengurusA.auth)).status, 'TAYANG');
+
+    // Konten yang langsung ditayangkan dan draf buatan Pengurus sendiri tidak mengirim kabar draf.
+    const milikSendiri = await newArticle(pengurusA.auth, { status: 'DRAFT' });
+    assert.equal(
+      (await notifFor(pengurusA.auth.id)).some((n) => (n.metadata as { articleId?: string } | null)?.articleId === milikSendiri.id),
+      false
+    );
+  });
+
   it('PATCH articles/bulk-status: hanya konten pusat; konten komunitas dilewati; non-Admin 403', async () => {
     const p1 = await newArticle(superAdmin);
     const p2 = await newArticle(superAdmin);
