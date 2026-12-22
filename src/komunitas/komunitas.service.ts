@@ -2958,9 +2958,9 @@ export class KomunitasService {
     return { membershipId, userId: membership.userId, temporaryPassword, mustChangePassword: true as const };
   }
 
-  /** Detach one role membership from a komunitas. Refuses if it is the last active
-   * pengurus/petugas, or if the membership is referenced by deposit history (that data must
-   * stay intact — the pengurus should deactivate the membership instead). */
+  /** Keluarkan satu ORANG dari komunitas: semua baris perannya di komunitas ini dihapus sekaligus (satu baris per peran, jadi
+   * menghapus baris Petugas saja menyisakan orang itu sebagai Anggota aktif). Ditolak bila ia Pengurus/Petugas aktif terakhir, atau
+   * bila salah satu barisnya punya saldo, riwayat setoran, atau pesanan Pasar (datanya harus utuh; nonaktifkan saja). */
   async removeMember(komunitasId: string, membershipId: string, actor?: AuthUser, reasonInput?: string) {
     const reason = reasonInput?.trim();
     if (reasonInput !== undefined && (!reason || reason.length > 300)) throw new BadRequestException(PESAN_ALASAN_KELUARKAN);
@@ -2969,13 +2969,16 @@ export class KomunitasService {
       throw new NotFoundException('Keanggotaan tidak ditemukan di komunitas ini');
     }
 
+    const rows = await this.prisma.komunitasMembership.findMany({ where: { komunitasId, userId: membership.userId } });
+    const ids = rows.map((r) => r.id);
+
     // Keputusan tim No. 17: cegah pengurus mengeluarkan peran Pengurus miliknya sendiri.
-    if (actor && !actor.globalRole && membership.role === 'PENGURUS' && membership.userId === actor.id) {
+    if (actor && !actor.globalRole && membership.userId === actor.id && rows.some((r) => r.role === 'PENGURUS')) {
       throw new BadRequestException('Anda tidak dapat mengeluarkan peran Petugas milik Anda sendiri.');
     }
 
     // Pengurus tahap 3: keluarkan ditolak selama saldo tabungan masih ada (nonaktifkan saja; saldo tetap tersimpan).
-    const saldo = await this.membershipBalance(membershipId);
+    const saldo = (await Promise.all(ids.map((id) => this.membershipBalance(id)))).reduce((n, s) => n + s, 0);
     if (saldo > 0) {
       throw new BadRequestException(
         `Anggota masih memiliki saldo tabungan ${this.formatRupiah(saldo)}, jadi tidak bisa dikeluarkan. Nonaktifkan saja agar saldo tetap tersimpan.`
@@ -2984,7 +2987,7 @@ export class KomunitasService {
 
     const txCount = await this.prisma.wasteTransaction.count({
       where: {
-        OR: [{ petugasMembershipId: membershipId }, { anggotaMembershipId: membershipId }, { recordedByMembershipId: membershipId }]
+        OR: [{ petugasMembershipId: { in: ids } }, { anggotaMembershipId: { in: ids } }, { recordedByMembershipId: { in: ids } }]
       }
     });
     if (txCount > 0) {
@@ -2993,7 +2996,7 @@ export class KomunitasService {
       );
     }
     // Pesanan Pasar merujuk keanggotaan pembeli (FK Restrict): tanpa pemeriksaan ini penghapusan gagal dengan galat 500.
-    const orderCount = await this.prisma.marketOrder.count({ where: { buyerMembershipId: membershipId } });
+    const orderCount = await this.prisma.marketOrder.count({ where: { buyerMembershipId: { in: ids } } });
     if (orderCount > 0) {
       throw new BadRequestException(
         'Keanggotaan ini memiliki riwayat pesanan Pasar, jadi tidak bisa dihapus. Nonaktifkan saja agar data historis tetap aman.'
@@ -3003,19 +3006,22 @@ export class KomunitasService {
     await this.prisma.$transaction(async (tx) => {
       await this.lockStaffChange(tx, komunitasId);
       for (const role of ['PENGURUS', 'PETUGAS'] as const) {
-        if (membership.role === role && membership.status === 'ACTIVE') {
+        if (rows.some((r) => r.role === role && r.status === 'ACTIVE')) {
           const others = await tx.komunitasMembership.count({
-            where: { komunitasId, role, status: 'ACTIVE', id: { not: membershipId } }
+            where: { komunitasId, role, status: 'ACTIVE', userId: { not: membership.userId } }
           });
-          // Pengurus tahap 4: Petugas terakhir boleh dikeluarkan selama masih ada Pengurus aktif (Pengurus dihitung pencatat).
-          if (others === 0 && !(role === 'PETUGAS' && (await this.countActivePengurus(komunitasId, undefined, undefined, tx)) > 0)) {
+          // Pengurus tahap 4: Petugas terakhir boleh dikeluarkan selama masih ada Pengurus aktif lain (Pengurus dihitung pencatat).
+          if (
+            others === 0 &&
+            !(role === 'PETUGAS' && (await this.countActivePengurus(komunitasId, membership.userId, undefined, tx)) > 0)
+          ) {
             throw new BadRequestException(
               `Tidak bisa mengeluarkan ${role === 'PENGURUS' ? 'petugas' : 'pencatat komunitas'} terakhir. Tambahkan penggantinya terlebih dahulu.`
             );
           }
         }
       }
-      await tx.komunitasMembership.delete({ where: { id: membershipId } });
+      await tx.komunitasMembership.deleteMany({ where: { id: { in: ids } } });
       await tx.auditLog.create({
         data: {
           actorId: actor?.id ?? null,
@@ -3023,7 +3029,13 @@ export class KomunitasService {
           entityType: 'KomunitasMembership',
           entityId: membershipId,
           komunitasId,
-          diff: { userId: membership.userId, role: membership.role, status: membership.status, ...(reason ? { reason } : {}) }
+          diff: {
+            userId: membership.userId,
+            role: membership.role,
+            status: membership.status,
+            ...(rows.length > 1 ? { roles: rows.map((r) => r.role) } : {}),
+            ...(reason ? { reason } : {})
+          }
         }
       });
     });

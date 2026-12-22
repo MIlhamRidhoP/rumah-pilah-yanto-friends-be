@@ -136,6 +136,46 @@ describe('Pengurus tahap 4', () => {
       assert.equal(await prisma.komunitasMembership.count({ where: { id: petugas.m.id } }), 0);
     });
 
+    it('mengeluarkan orang berperan ganda menghapus semua perannya di komunitas ini saja', async () => {
+      const k = await makeKomunitas(prisma);
+      const lain = await makeKomunitas(prisma);
+      const pengurus = await member(k.id, 'PENGURUS');
+      const petugas = await member(k.id, 'PETUGAS');
+      await makeMembership(prisma, petugas.user.id, k.id, 'ANGGOTA');
+      await makeMembership(prisma, petugas.user.id, lain.id, 'ANGGOTA');
+      await service.removeMember(k.id, petugas.m.id, pengurus.auth, 'Uji peran ganda');
+      assert.equal(await prisma.komunitasMembership.count({ where: { userId: petugas.user.id, komunitasId: k.id } }), 0);
+      assert.equal(await prisma.komunitasMembership.count({ where: { userId: petugas.user.id, komunitasId: lain.id } }), 1);
+      const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'KOMUNITAS_MEMBER_REMOVED', entityId: petugas.m.id } });
+      assert.deepEqual((audit.diff as { roles?: string[] }).roles?.slice().sort(), ['ANGGOTA', 'PETUGAS']);
+    });
+
+    it('riwayat setoran di peran Anggota menahan pengeluaran lewat baris Petugas; tidak ada yang terhapus', async () => {
+      const k = await makeKomunitas(prisma);
+      const pengurus = await member(k.id, 'PENGURUS');
+      const petugas = await member(k.id, 'PETUGAS');
+      const anggota = await makeMembership(prisma, petugas.user.id, k.id, 'ANGGOTA');
+      const item = await makeCatalogItem(prisma, { komunitasId: k.id, currentPrice: 3000 });
+      const d = await makeDepositWithLines(prisma, {
+        komunitasId: k.id,
+        petugasMembershipId: pengurus.m.id,
+        anggotaMembershipId: anggota.id,
+        lines: [{ catalogItemId: item.id, qty: 2, unitPrice: 3000 }]
+      });
+      trackDeposit(d.id);
+      await assert.rejects(service.removeMember(k.id, petugas.m.id, pengurus.auth, 'Uji'), /riwayat setoran/);
+      assert.equal(await prisma.komunitasMembership.count({ where: { userId: petugas.user.id, komunitasId: k.id } }), 2);
+    });
+
+    it('Pengurus tidak bisa mengeluarkan dirinya lewat baris Anggota miliknya', async () => {
+      const k = await makeKomunitas(prisma);
+      const pengurus = await member(k.id, 'PENGURUS');
+      await member(k.id, 'PENGURUS');
+      const anggota = await makeMembership(prisma, pengurus.user.id, k.id, 'ANGGOTA');
+      await assert.rejects(service.removeMember(k.id, anggota.id, pengurus.auth, 'Uji'), BadRequestException);
+      assert.equal(await prisma.komunitasMembership.count({ where: { userId: pengurus.user.id, komunitasId: k.id } }), 2);
+    });
+
     it('Petugas terakhir boleh diturunkan menjadi Anggota bila masih ada Pengurus aktif', async () => {
       const k = await makeKomunitas(prisma);
       const pengurus = await member(k.id, 'PENGURUS');
