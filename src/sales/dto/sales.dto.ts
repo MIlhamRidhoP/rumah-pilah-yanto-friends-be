@@ -63,6 +63,14 @@ export class CreateSaleDto {
   @ValidateNested({ each: true })
   @Type(() => SaleLineDto)
   lines!: SaleLineDto[];
+
+  /** Kunci idempoten (opsional): kirim ulang dengan kunci sama di komunitas yang sama mengembalikan penjualan yang sudah ada. */
+  @IsOptional()
+  @IsString()
+  @MinLength(8, { message: 'Kunci permintaan minimal 8 karakter' })
+  @MaxLength(64, { message: 'Kunci permintaan maksimal 64 karakter' })
+  @Matches(/^[A-Za-z0-9_-]+$/, { message: 'Kunci permintaan hanya boleh berisi huruf, angka, garis bawah, dan tanda hubung' })
+  clientRequestId?: string;
 }
 
 export class CancelSaleDto {

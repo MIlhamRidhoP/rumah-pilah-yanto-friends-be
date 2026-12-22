@@ -513,8 +513,41 @@ export class RewardsService {
     };
   }
 
-  async redeem(rewardId: string, membershipId: string, user: AuthUser): Promise<RewardRedemptionResultWithCode> {
+  /**
+   * Penukaran dengan kunci yang sama sudah tercatat (jawaban pertama tidak sampai ke HP): kembalikan yang ada tanpa memotong poin atau stok lagi.
+   * Penukaran yang sudah dibatalkan dijawab 409 supaya klien membuat kunci baru.
+   */
+  private async replayRedemption(
+    rewardId: string,
+    membershipId: string,
+    clientRequestId?: string
+  ): Promise<RewardRedemptionResultWithCode | null> {
+    if (!clientRequestId) return null;
+    const existing = await this.prisma.rewardRedemption.findUnique({
+      where: { membershipId_clientRequestId: { membershipId, clientRequestId } },
+      include: { reward: { select: { name: true } } }
+    });
+    if (!existing) return null;
+    if (existing.rewardId !== rewardId)
+      throw new ConflictException('Kunci permintaan ini sudah dipakai untuk hadiah lain. Coba tukar lagi.');
+    if (existing.status === 'CANCELLED')
+      throw new ConflictException('Penukaran ini sudah dibatalkan. Tukar lagi bila masih menginginkannya.');
+    const { balance } = await this.pointsWalletService.getBalance(membershipId);
+    return {
+      redemptionId: existing.id,
+      rewardName: existing.reward.name,
+      pointsSpent: existing.pointsSpent,
+      balanceAfter: balance,
+      status: existing.status as RedemptionStatus,
+      code: existing.code as string
+    };
+  }
+
+  async redeem(rewardId: string, membershipId: string, user: AuthUser, clientRequestId?: string): Promise<RewardRedemptionResultWithCode> {
     await this.assertOwnership(user, membershipId);
+
+    const replay = await this.replayRedemption(rewardId, membershipId, clientRequestId);
+    if (replay) return replay;
 
     // Keputusan tim No. 9: komunitas dengan mode Rupiah saja tidak memakai fitur penukaran poin.
     const memberInfo = await this.prisma.komunitasMembership.findUnique({
@@ -559,7 +592,8 @@ export class RewardsService {
             pointsSpent: reward.costPoints,
             status: 'PENDING',
             fulfilledAt: null,
-            code: generateRedemptionCode()
+            code: generateRedemptionCode(),
+            clientRequestId: clientRequestId ?? null
           }
         });
 
@@ -578,6 +612,9 @@ export class RewardsService {
       try {
         result = await run();
       } catch (error) {
+        // Dua kiriman berkunci sama bersamaan: yang kalah bisa gagal karena kunci, stok, atau saldo; hasilnya tetap penukaran yang menang.
+        const menang = await this.replayRedemption(rewardId, membershipId, clientRequestId);
+        if (menang) return menang;
         if (!isCodeCollision(error) || attempt >= CODE_ATTEMPTS) throw error;
       }
     }

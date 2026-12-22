@@ -108,6 +108,6 @@ export class RewardsController {
 
   @Post(':id/redeem')
   redeem(@Param('id') id: string, @Body() dto: RedeemRewardDto, @CurrentUser() user: AuthUser) {
-    return this.rewardsService.redeem(id, dto.membershipId, user);
+    return this.rewardsService.redeem(id, dto.membershipId, user, dto.clientRequestId);
   }
 }

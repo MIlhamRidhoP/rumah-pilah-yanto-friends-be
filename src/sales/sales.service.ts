@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@green-community/database';
 import type { AuthUser } from '@green-community/types';
 import { assertKomunitasUangTerbuka } from '../common/komunitas-ditangguhkan';
@@ -158,6 +158,45 @@ export class SalesService {
     return rows.map((r) => this.present(r, people));
   }
 
+  /**
+   * Penjualan dengan kunci yang sama sudah tercatat: isi sama = kembalikan yang ada; isi berbeda = 409 berkode PENJUALAN_SUDAH_TERCATAT
+   * (perubahan tidak disimpan diam-diam); sudah dibatalkan = 409 tanpa kode supaya klien membuat kunci baru.
+   */
+  private pastikanUlangSama(
+    existing: SaleRow,
+    isi: {
+      channel: string;
+      buyerName: string;
+      soldAt: string;
+      note: string | null;
+      lines: { itemId: string; qty: number; price: number }[];
+    }
+  ): void {
+    if (existing.status === 'CANCELLED')
+      throw new ConflictException('Penjualan ini sudah dibatalkan. Simpan lagi untuk mencatat penjualan baru.');
+    const tanda = (l: { itemId: string; qty: number; price: number }[]) =>
+      l
+        .map((x) => `${x.itemId}:${x.qty}:${x.price}`)
+        .sort((a, b) => a.localeCompare(b))
+        .join('|');
+    const tersimpan = existing.lines.map((l) => ({
+      itemId: l.wasteCatalogItemId,
+      qty: cents(Number(l.quantityKg)),
+      price: cents(Number(l.pricePerKg))
+    }));
+    const sama =
+      existing.channel === isi.channel &&
+      existing.buyerName === isi.buyerName &&
+      existing.soldAt.toISOString().slice(0, 10) === isi.soldAt &&
+      existing.note === isi.note &&
+      tanda(tersimpan) === tanda(isi.lines);
+    if (sama) return;
+    throw new ConflictException({
+      message: `Penjualan ini sudah tersimpan sebelumnya: ${fmtKg(tersimpan.reduce((n, l) => n + l.qty, 0))} ke ${existing.buyerName}. Perubahan isian belum disimpan.`,
+      data: { code: 'PENJUALAN_SUDAH_TERCATAT', saleId: existing.id }
+    });
+  }
+
   async create(komunitasId: string, dto: CreateSaleDto, actor: AuthUser) {
     await this.assertKomunitas(komunitasId);
     const soldAt = parseDateStr(dto.soldAt, 'Tanggal penjualan');
@@ -190,6 +229,17 @@ export class SalesService {
     const created = await this.prisma.$transaction(async (tx) => {
       // Satu penulis stok per komunitas: penjualan paralel diperiksa bergantian (anti balapan).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'sales-stock:' + komunitasId})::bigint)`;
+      // Diperiksa setelah kunci stok, jadi dua kiriman bersamaan pun hanya mencatat satu penjualan.
+      if (dto.clientRequestId) {
+        const existing = await tx.sale.findUnique({
+          where: { komunitasId_clientRequestId: { komunitasId, clientRequestId: dto.clientRequestId } },
+          include: SALE_INCLUDE
+        });
+        if (existing) {
+          this.pastikanUlangSama(existing, { channel: dto.channel, buyerName, soldAt, note, lines: wanted });
+          return existing;
+        }
+      }
       await assertKomunitasUangTerbuka(tx, komunitasId);
       const stock = await this.stockCents(tx, komunitasId);
       const over = wanted
@@ -207,6 +257,7 @@ export class SalesService {
           note,
           totalValue,
           createdById: actor.id,
+          clientRequestId: dto.clientRequestId ?? null,
           lines: {
             create: wanted.map((w) => ({
               wasteCatalogItemId: w.itemId,

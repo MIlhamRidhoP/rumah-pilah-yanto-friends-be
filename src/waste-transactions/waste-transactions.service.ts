@@ -141,6 +141,44 @@ export const ADMIN_CORRECTION_WINDOW_DAYS = 365;
 export const BATAS_BERAT_SETORAN_KG = 5000;
 const TOLERANSI_BERAT_KG = 0.01;
 
+/** Bagian isi setoran yang dibandingkan saat kunci idempoten dipakai lagi. */
+type KirimanBerkunci = Pick<CreateWasteTransactionDto, 'komunitasId' | 'clientRequestId' | 'lines' | 'notes' | 'weighedAt'> & {
+  anggotaMembershipId?: string;
+};
+
+const tanggalWib = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+
+/**
+ * Kiriman ulang isinya sama dengan setoran yang tersimpan? Harga tidak dibandingkan (selalu dihitung server) dan tanggal dibandingkan per hari WIB,
+ * karena setoran "hari ini" dikirim tanpa tanggal.
+ */
+function isiKirimanSama(
+  existing: {
+    anggotaMembershipId: string | null;
+    notes: string | null;
+    weighedAt: Date | null;
+    createdAt: Date;
+    lines: { catalogItemId: string | null; material: string; direction: string; qty: Prisma.Decimal | number }[];
+  },
+  dto: KirimanBerkunci
+): boolean {
+  if ((dto.anggotaMembershipId ?? null) !== existing.anggotaMembershipId) return false;
+  if ((dto.notes ?? '').trim() !== (existing.notes ?? '').trim()) return false;
+  if (existing.weighedAt && tanggalWib(existing.weighedAt) !== tanggalWib(dto.weighedAt ? new Date(dto.weighedAt) : existing.createdAt))
+    return false;
+  const jumlah = (lines: { catalogItemId?: string | null; material: string; direction?: string; qty: Prisma.Decimal | number }[]) => {
+    const m = new Map<string, number>();
+    for (const l of lines) {
+      const k = `${l.catalogItemId ?? l.material}|${l.direction ?? 'OUTPUT'}`;
+      m.set(k, (m.get(k) ?? 0) + Number(l.qty));
+    }
+    return m;
+  };
+  const lama = jumlah(existing.lines);
+  const baru = jumlah(dto.lines);
+  return lama.size === baru.size && [...baru].every(([k, v]) => Math.abs((lama.get(k) ?? Number.NaN) - v) < 0.005);
+}
+
 @Injectable()
 export class WasteTransactionsService {
   constructor(
@@ -718,7 +756,7 @@ export class WasteTransactionsService {
    * Setoran yang sudah dihapus (soft-delete) tetap memakai kunci itu (indeks unik mencakup baris terhapus), jadi dijawab 409
    * agar klien membuat kunci baru, bukan menghidupkan kembali setoran yang sengaja dihapus.
    */
-  private async replayByClientRequestId(dto: { komunitasId: string; clientRequestId?: string }) {
+  private async replayByClientRequestId(dto: KirimanBerkunci) {
     if (!dto.clientRequestId) return null;
     const existing = await this.prisma.wasteTransaction.findUnique({
       where: { komunitasId_clientRequestId: { komunitasId: dto.komunitasId, clientRequestId: dto.clientRequestId } },
@@ -730,10 +768,18 @@ export class WasteTransactionsService {
         'Setoran dengan kunci permintaan ini sudah dihapus. Buat setoran baru dengan kunci permintaan yang baru.'
       );
     }
+    if (!isiKirimanSama(existing, dto)) {
+      // Isian diubah setelah kiriman pertama ternyata sampai: jangan dijawab "berhasil" karena perubahan itu tidak tersimpan.
+      const kg = Number(existing.totalWeightKg);
+      throw new ConflictException({
+        message: `Setoran ini sudah tercatat sebelumnya: ${kg.toLocaleString('id-ID', { maximumFractionDigits: 2 })} kg. Perubahan isian belum disimpan.`,
+        data: { code: 'SETORAN_SUDAH_TERCATAT', transactionId: existing.id, totalWeightKg: kg }
+      });
+    }
     return { ...(await this.pricedSummary(existing)), lines: existing.lines };
   }
 
-  private async replayAfterKeyConflict(error: unknown, dto: { komunitasId: string; clientRequestId?: string }) {
+  private async replayAfterKeyConflict(error: unknown, dto: KirimanBerkunci) {
     if (!dto.clientRequestId) return null;
     if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return null;
     return this.replayByClientRequestId(dto);
@@ -755,7 +801,8 @@ export class WasteTransactionsService {
         'Anda bukan anggota terdaftar di komunitas ini. Setoran mandiri hanya dapat dikirim ke komunitas sendiri.'
       );
     }
-    const replay = await this.replayByClientRequestId(dto);
+    const berkunci = { ...dto, anggotaMembershipId: anggotaMembership.membershipId };
+    const replay = await this.replayByClientRequestId(berkunci);
     if (replay) return replay;
     await this.assertKomunitasNotSuspended(dto.komunitasId);
 
@@ -808,7 +855,7 @@ export class WasteTransactionsService {
         include: { ...TRANSACTION_INCLUDE, lines: true }
       });
     } catch (error) {
-      const replayAfterRace = await this.replayAfterKeyConflict(error, dto);
+      const replayAfterRace = await this.replayAfterKeyConflict(error, berkunci);
       if (replayAfterRace) return replayAfterRace;
       throw error;
     }

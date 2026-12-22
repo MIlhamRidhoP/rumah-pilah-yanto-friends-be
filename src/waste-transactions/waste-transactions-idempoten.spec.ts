@@ -8,6 +8,7 @@ import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
 import { CreateWasteTransactionDto } from './dto/create-waste-transaction.dto';
 import {
@@ -130,6 +131,32 @@ describe('Kunci idempoten setoran (clientRequestId)', () => {
     await svc.settle();
     await prisma.wasteTransaction.update({ where: { id: a.id }, data: { deletedAt: new Date() } });
     await assert.rejects(svc.service.create(s.body(k), s.petugasAuth), /sudah dihapus/);
+    assert.equal((await rows(s.komunitas.id, k)).length, 1);
+  });
+
+  it('isi_berubah_dengan_kunci_sama_dijawab_409_berkode_bukan_sukses', async () => {
+    const s = await scenario();
+    const k = key();
+    const a = await svc.service.create(s.body(k), s.petugasAuth);
+    trackDeposit(a.id);
+    await svc.settle();
+    const asli = s.body(k) as unknown as { lines: Record<string, unknown>[] };
+    const ditolak = async (ubahan: Record<string, unknown>) =>
+      assert.rejects(svc.service.create({ ...asli, ...ubahan } as never, s.petugasAuth), (e: unknown) => {
+        assert.ok(e instanceof ConflictException);
+        const { data } = e.getResponse() as { data?: unknown };
+        assert.deepEqual(data, { code: 'SETORAN_SUDAH_TERCATAT', transactionId: a.id, totalWeightKg: 2 });
+        return true;
+      });
+    await ditolak({ totalWeightKg: 4.5, lines: [{ ...asli.lines[0], qty: 4.5 }] });
+    await ditolak({ notes: 'catatan susulan' });
+    await ditolak({ weighedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() });
+    // Dikirim ulang dengan tanggal timbang yang sama tetap kiriman yang sama. Harga layar tidak ikut dibandingkan.
+    const sama = await svc.service.create(
+      { ...asli, weighedAt: new Date().toISOString(), lines: [{ ...asli.lines[0], unitPrice: 9999 }] } as never,
+      s.petugasAuth
+    );
+    assert.equal(sama.id, a.id);
     assert.equal((await rows(s.komunitas.id, k)).length, 1);
   });
 

@@ -1025,6 +1025,8 @@ export interface CreateSaleInput {
   soldAt: string;
   note?: string;
   lines: { itemId: string; quantityKg: number; pricePerKg: number }[];
+  /** Kunci idempoten: kirim ulang dengan kunci sama tidak mencatat penjualan kedua. */
+  clientRequestId?: string;
 }
 
 // ===================== Pengetahuan (PR 3) =====================

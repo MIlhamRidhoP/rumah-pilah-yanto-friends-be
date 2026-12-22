@@ -6,7 +6,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'crypto';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PointsWalletService } from '../points-wallet/points-wallet.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { authUser, cleanupFixtures, createTestPrisma, makeKomunitas, makeMembership, makeUser } from '../savings/test-support';
@@ -80,6 +80,39 @@ describe('B01: tukar poin atomik', () => {
     const balances = await Promise.all(people.map((p) => balanceOf(p.m.id)));
     assert.equal(balances.filter((b) => b === 500).length, 2, 'hanya dua yang terpotong');
     assert.equal(balances.filter((b) => b === 1_000).length, 4, 'yang gagal tidak terpotong');
+  });
+
+  it('kunci_sama_kirim_ulang_dan_bersamaan_hanya_satu_penukaran', async () => {
+    const { m, auth } = await anggota(1_000);
+    const r = await reward(1, 300);
+    const kunci = `uji-${randomUUID()}`;
+    // Stok 1 dan kunci sama: yang kalah tidak boleh menerima "Stok hadiah habis".
+    const hasil = await Promise.all(Array.from({ length: 4 }, () => service.redeem(r.id, m.id, auth, kunci)));
+    const ulang = await service.redeem(r.id, m.id, auth, kunci);
+    assert.equal(new Set([...hasil, ulang].map((h) => h.redemptionId)).size, 1);
+    assert.equal(ulang.code, hasil[0].code);
+    assert.equal(ulang.balanceAfter, 700);
+    assert.equal(await prisma.rewardRedemption.count({ where: { rewardId: r.id } }), 1);
+    assert.equal(await balanceOf(m.id), 700, 'poin terpotong sekali');
+  });
+
+  it('kunci_berbeda_tetap_dua_penukaran_dan_kunci_hadiah_lain_ditolak', async () => {
+    const { m, auth } = await anggota(1_000);
+    const [r1, r2] = [await reward(5, 300), await reward(5, 300)];
+    const kunci = `uji-${randomUUID()}`;
+    await service.redeem(r1.id, m.id, auth, kunci);
+    await service.redeem(r1.id, m.id, auth, `uji-${randomUUID()}`);
+    await assert.rejects(service.redeem(r2.id, m.id, auth, kunci), ConflictException);
+    assert.equal(await balanceOf(m.id), 400);
+  });
+
+  it('kunci_penukaran_yang_dibatalkan_dijawab_409', async () => {
+    const { m, auth } = await anggota(1_000);
+    const r = await reward(5, 300);
+    const kunci = `uji-${randomUUID()}`;
+    const h = await service.redeem(r.id, m.id, auth, kunci);
+    await prisma.rewardRedemption.update({ where: { id: h.redemptionId }, data: { status: 'CANCELLED' } });
+    await assert.rejects(service.redeem(r.id, m.id, auth, kunci), /sudah dibatalkan/);
   });
 
   it('poin_tidak_cukup_mengembalikan_stok_dan_tidak_mencatat_penukaran', async () => {

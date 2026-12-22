@@ -5,7 +5,7 @@
 import 'reflect-metadata';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { BadRequestException, ForbiddenException, type ExecutionContext } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -124,6 +124,29 @@ describe('Penjualan', () => {
     await assert.rejects(guardPass('create', await mkAdmin(null), w.k.id), ForbiddenException);
     await assert.rejects(guardPass('create', await mkAdmin('Kecamatan Lain'), w.k.id), ForbiddenException);
     assert.equal(await guardPass('create', await mkAdmin('Uji'), w.k.id), true);
+  });
+
+  it('kunci_idempoten: kirim ulang dan bersamaan satu penjualan, isi berbeda 409 berkode, batal 409', async () => {
+    const w = await world(10, 10);
+    const kunci = `uji-${w.k.id}`.slice(0, 64);
+    const baris = [{ itemId: w.kardus.id, quantityKg: 8, pricePerKg: 1500 }];
+    const isi = input(w, baris, { clientRequestId: kunci });
+    // 8 dari 10 kg: tanpa kunci, kiriman kedua akan ditolak "melebihi stok".
+    const hasil = await Promise.all([1, 2, 3].map(() => service.create(w.k.id, isi, w.pengurus.auth)));
+    hasil.push(await service.create(w.k.id, isi, w.pengurus.auth));
+    assert.equal(new Set(hasil.map((h) => h.id)).size, 1);
+    assert.equal(await stockOf(w, w.kardus.id), 2);
+    assert.equal(await prisma.auditLog.count({ where: { komunitasId: w.k.id, action: 'SALE_CREATED' } }), 1);
+
+    const beda = input(w, [{ ...baris[0], quantityKg: 7 }], { clientRequestId: kunci });
+    await assert.rejects(service.create(w.k.id, beda, w.pengurus.auth), (e: unknown) => {
+      const data = ((e as ConflictException).getResponse() as { data?: { code?: string; saleId?: string } }).data;
+      return e instanceof ConflictException && data?.code === 'PENJUALAN_SUDAH_TERCATAT' && data.saleId === hasil[0].id;
+    });
+    assert.equal(await stockOf(w, w.kardus.id), 2);
+
+    await prisma.sale.update({ where: { id: hasil[0].id }, data: { status: 'CANCELLED' } });
+    await assert.rejects(service.create(w.k.id, isi, w.pengurus.auth), /sudah dibatalkan/);
   });
 
   it('stok_dihitung_dari_VERIFIED_saja_dan_dikurangi_penjualan_ACTIVE', async () => {

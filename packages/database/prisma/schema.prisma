@@ -495,10 +495,13 @@ model Sale {
   cancelledById String?
   cancelledAt   DateTime?
   createdById   String
+  // Kunci idempoten dari klien (opsional); NULL tidak bentrok di indeks unik Postgres.
+  clientRequestId String?   @db.VarChar(64)
   createdAt     DateTime    @default(now())
 
   lines SaleLine[]
 
+  @@unique([komunitasId, clientRequestId])
   @@index([komunitasId, soldAt])
   @@index([komunitasId, status])
   @@map("sales")
@@ -1139,9 +1142,12 @@ model RewardRedemption {
   deliveryNote  String?
   // Kode penukaran unik (mis. TKR-7K2M9Q) yang ditunjukkan anggota ke Pengurus; dibuat server. NULL untuk penukaran lama (sebelum kolom ini).
   code          String?             @unique
+  // Kunci idempoten dari klien (opsional); NULL tidak bentrok di indeks unik Postgres.
+  clientRequestId String?           @db.VarChar(64)
 
   pointsLedger PointsLedgerEntry[]
 
+  @@unique([membershipId, clientRequestId])
   @@index([status, redeemedAt])
   @@map("reward_redemptions")
 }
