@@ -11,13 +11,17 @@ export const EXPORT_MAX_ROWS = 10000;
 export const EXPORT_FORMATS = ['csv', 'xlsx', 'pdf'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
-export type ExportColumnType = 'text' | 'int' | 'num' | 'kg' | 'rp' | 'pct';
+/** `kg` = angka dua desimal (satuan di judul kolom); `beratKg` = angka dengan satuan kg di selnya. */
+export type ExportColumnType = 'text' | 'int' | 'num' | 'kg' | 'beratKg' | 'rp' | 'pct';
+export type ExportValue = string | number | null | undefined;
 export interface ExportColumn {
   key: string;
   header: string;
   type?: ExportColumnType;
   /** Lebar kolom Excel (karakter) dan bobot lebar PDF. */
   width?: number;
+  /** Teks pengganti nilai null di Excel dan PDF (CSV tetap kosong supaya kolomnya tetap angka). */
+  kosong?: string;
 }
 export interface ExportTable {
   title: string;
@@ -28,6 +32,10 @@ export interface ExportTable {
   rows: Record<string, string | number | null | undefined>[];
   /** Ringkasan baris total di akhir tabel (opsional). */
   footer?: Record<string, string | number | null | undefined>;
+  /** Asal data (periode, cakupan, pembuat): ditulis di kepala lembar Excel. */
+  asal?: { label: string; nilai: string }[];
+  /** Kolom tambahan bernilai sama di tiap baris CSV (mis. periode dan cakupan), karena CSV tidak punya kepala dokumen. */
+  kolomCsv?: { header: string; nilai: string }[];
 }
 
 export const EXPORT_MIME: Record<ExportFormat, string> = {
@@ -59,15 +67,18 @@ export function exportFilename(base: string, from: string | null, to: string | n
 }
 
 const idNumber = (n: number, digits = 0) => n.toLocaleString('id-ID', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-function display(v: string | number | null | undefined, type: ExportColumnType | undefined): string {
+export function display(v: string | number | null | undefined, type: ExportColumnType | undefined): string {
   if (v === null || v === undefined || v === '') return '';
   if (typeof v === 'string') return v;
   switch (type) {
     case 'rp':
       return `Rp ${idNumber(v)}`;
     case 'kg':
-    case 'num':
       return idNumber(v, 2);
+    case 'beratKg':
+      return `${v.toLocaleString('id-ID', { maximumFractionDigits: 2 })} kg`;
+    case 'num':
+      return idNumber(v, Number.isInteger(v) ? 0 : 2);
     case 'pct':
       return `${idNumber(v, 1)}%`;
     case 'int':
@@ -79,18 +90,20 @@ function display(v: string | number | null | undefined, type: ExportColumnType |
 
 // ---------- CSV ----------
 export function renderCsv(t: ExportTable): Buffer {
-  const lines = [t.columns.map((c) => csvCell(c.header)).join(',')];
+  const tambahan = t.kolomCsv ?? [];
+  const lines = [[...t.columns.map((c) => c.header), ...tambahan.map((k) => k.header)].map((h) => csvCell(h)).join(',')];
   const rows = t.footer ? [...t.rows, t.footer] : t.rows;
-  for (const r of rows) lines.push(t.columns.map((c) => csvCell(r[c.key] as string | number | null | undefined)).join(','));
+  for (const r of rows) lines.push([...t.columns.map((c) => r[c.key]), ...tambahan.map((k) => k.nilai)].map((v) => csvCell(v)).join(','));
   return Buffer.from(`﻿${lines.join('\r\n')}\r\n`, 'utf8');
 }
 
 // ---------- Excel ----------
-const XLSX_FORMAT: Record<ExportColumnType, string | undefined> = {
+export const XLSX_FORMAT: Record<ExportColumnType, string | undefined> = {
   text: undefined,
   int: '#,##0',
   num: '#,##0.00',
   kg: '#,##0.00',
+  beratKg: '#,##0.00" kg"',
   rp: '"Rp" #,##0',
   pct: '0.0"%"'
 };
@@ -107,6 +120,12 @@ export async function renderXlsx(t: ExportTable): Promise<Buffer> {
     r.getCell(1).font = { bold, size };
   };
   put(t.title, true, 14);
+  for (const a of t.asal ?? []) {
+    const r = ws.getRow(rowNo++);
+    r.getCell(1).value = a.label;
+    r.getCell(1).font = { color: { argb: 'FF55645B' } };
+    r.getCell(2).value = a.nilai;
+  }
   for (const s of t.subtitle ?? []) put(s);
   if (t.kpis?.length) {
     rowNo++;
@@ -118,6 +137,16 @@ export async function renderXlsx(t: ExportTable): Promise<Buffer> {
     }
   }
   rowNo++;
+  tulisTabel(ws, t, rowNo);
+  // Kolom A juga memuat judul/KPI: cukup lebar tanpa memotong header tabel.
+  if ((ws.getColumn(1).width ?? 10) < 22 && (t.kpis?.length || t.asal?.length)) ws.getColumn(1).width = 22;
+  const out = await wb.xlsx.writeBuffer();
+  return Buffer.from(out as ArrayBuffer);
+}
+
+/** Tulis satu tabel mulai baris `mulai`: kepala tetap terlihat saat digulir dan bisa disaring. Dipakai semua ekspor Excel. */
+export function tulisTabel(ws: ExcelJS.Worksheet, t: Pick<ExportTable, 'columns' | 'rows' | 'footer'>, mulai: number): void {
+  let rowNo = mulai;
   const headerRow = ws.getRow(rowNo++);
   t.columns.forEach((c, i) => {
     const cell = headerRow.getCell(i + 1);
@@ -133,26 +162,25 @@ export async function renderXlsx(t: ExportTable): Promise<Buffer> {
       const v = data[c.key];
       const cell = r.getCell(i + 1);
       const numeric = typeof v === 'number' && c.type && c.type !== 'text';
-      cell.value = v === undefined || v === null ? null : v;
+      cell.value = v === null ? (c.kosong ?? null) : (v ?? null);
       if (numeric) {
         const fmt = XLSX_FORMAT[c.type!];
-        if (fmt) cell.numFmt = fmt;
-        cell.alignment = { horizontal: 'right' };
+        if (fmt) cell.numFmt = c.type === 'num' && Number.isInteger(v) ? '#,##0' : fmt;
       }
+      if (c.type && c.type !== 'text') cell.alignment = { horizontal: 'right' };
       if (bold) cell.font = { bold: true };
     });
   };
   for (const r of t.rows) writeRow(r);
+  ws.views = [{ state: 'frozen', ySplit: mulai }];
+  if (t.rows.length > 0) ws.autoFilter = { from: { row: mulai, column: 1 }, to: { row: mulai + t.rows.length, column: t.columns.length } };
   if (t.footer) writeRow(t.footer, true);
   t.columns.forEach((c, i) => {
     const col = ws.getColumn(i + 1);
     const longest = Math.max(c.header.length, ...t.rows.slice(0, 200).map((r) => display(r[c.key], c.type).length));
-    col.width = c.width ?? Math.min(60, Math.max(10, longest + 2));
+    // +4: ruang untuk tombol saring di kepala kolom.
+    col.width = c.width ?? Math.min(60, Math.max(10, longest + 4));
   });
-  // Kolom A juga memuat judul/KPI: cukup lebar tanpa memotong header tabel.
-  if ((ws.getColumn(1).width ?? 10) < 22 && t.kpis?.length) ws.getColumn(1).width = 22;
-  const out = await wb.xlsx.writeBuffer();
-  return Buffer.from(out as ArrayBuffer);
 }
 
 // ---------- PDF ----------
@@ -250,8 +278,10 @@ export function renderPdf(t: ExportTable): Promise<Buffer> {
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
       doc.switchToPage(i);
+      // Nomor halaman ditulis di area margin: tanpa ini pdfkit menambah halaman kosong untuk tiap halaman.
+      doc.page.margins.bottom = 0;
       doc.font('Helvetica').fontSize(8).fillColor('#666666');
-      doc.text(`Halaman ${i - range.start + 1} dari ${range.count}`, left, doc.page.height - doc.page.margins.bottom + 6, {
+      doc.text(`Halaman ${i - range.start + 1} dari ${range.count}`, left, doc.page.height - 30, {
         width: usable,
         align: 'right',
         lineBreak: false

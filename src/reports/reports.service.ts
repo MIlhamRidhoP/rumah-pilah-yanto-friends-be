@@ -222,6 +222,13 @@ export class ReportsService {
     return { current, previous };
   }
 
+  /** Tren harian (hari WIB) untuk rentang bebas; dipakai grafik laporan lengkap. */
+  async getTrendHarian(from: Date, to: Date, actorId?: string, komunitasId?: string) {
+    const region = await regionScopeForActor(this.prisma, actorId);
+    await this.assertKomunitasScope(region, komunitasId);
+    return this.trendBuckets('day', { from, to }, region, komunitasId);
+  }
+
   private async trendBuckets(granularity: Granularity, range: { from: Date; to?: Date }, region: string | null, komunitasId?: string) {
     const counted = countedKomunitas(region, komunitasId);
     const { from, to } = range;

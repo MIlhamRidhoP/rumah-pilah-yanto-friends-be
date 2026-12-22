@@ -501,7 +501,7 @@ describe('C6 ekspor csv/xlsx/pdf', () => {
   const range = () => ({ dateFrom: dayStr(ago(10 * DAY)), dateTo: dayStr(new Date()) });
 
   it('semua bagian x semua format: header, magic bytes, nama berkas', async () => {
-    const bagian = ['ringkasan', 'per-komunitas', 'per-jenis', 'penjualan', 'olahan'] as const;
+    const bagian = ['lengkap', 'ringkasan', 'per-komunitas', 'per-jenis', 'penjualan', 'olahan'] as const;
     for (const b of bagian) {
       const csv = await exporter.export({ format: 'csv', bagian: b, ...range() }, adminA);
       assert.equal(csv.contentType, 'text/csv; charset=utf-8');
@@ -520,6 +520,17 @@ describe('C6 ekspor csv/xlsx/pdf', () => {
     await assert.rejects(exporter.export({ format: 'doc', bagian: 'ringkasan' }, adminA), BadRequestException);
     await assert.rejects(exporter.export({ format: 'csv', bagian: 'nama' }, adminA), BadRequestException);
     await assert.rejects(exporter.export({ format: 'csv', bagian: 'ringkasan', komunitasId: kB.id }, adminA), ForbiddenException);
+  });
+
+  it('laporan lengkap: hanya komunitas di wilayah admin, dengan asal data; komunitas luar wilayah 403', async () => {
+    const f = await exporter.export({ format: 'csv', bagian: 'lengkap', ...range() }, adminA);
+    const text = f.buffer.toString('utf8');
+    assert.ok(text.includes(kA.name));
+    assert.ok(!text.includes(kB.name));
+    assert.match(text.split('\r\n')[0], /Periode mulai,Periode selesai,Cakupan$/);
+    assert.match(text, /Semua komunitas di Kec\. /);
+    for (const format of ['csv', 'pdf', 'xlsx'])
+      await assert.rejects(exporter.export({ format, bagian: 'lengkap', komunitasId: kB.id, ...range() }, adminA), ForbiddenException);
   });
 
   it('CSV per-komunitas memuat baris komunitas wilayah dan angka', async () => {

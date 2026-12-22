@@ -13,10 +13,13 @@ import {
 } from '../common/export-file';
 import { AdminA5Service } from '../admin/admin-a5.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { renderLaporanCsv, renderLaporanXlsx, susunAsalLaporan, susunLaporanLengkap } from './laporan-lengkap';
+import { renderLaporanLengkap } from './laporan-pdf';
 import { parseReportRange, ReportsService, type ReportSummary } from './reports.service';
 import { assertKomunitasAdaUntukJejak } from '../common/admin-wilayah';
 
 export const REPORT_EXPORT_BAGIAN = [
+  'lengkap',
   'ringkasan',
   'per-komunitas',
   'per-jenis',
@@ -51,6 +54,8 @@ export interface ReportExportFile {
   truncated: boolean;
 }
 
+/** Bagian yang memuat angka periode lalu. */
+const BERPEMBANDING = new Set<ReportBagian>(['ringkasan', 'per-komunitas', 'per-jenis']);
 const WIB = { timeZone: 'Asia/Jakarta' } as const;
 const dayKey = (d: Date) => d.toLocaleDateString('en-CA', WIB);
 const dayLabel = (d: Date) => d.toLocaleDateString('id-ID', { ...WIB, day: '2-digit', month: 'short', year: 'numeric' });
@@ -82,17 +87,20 @@ export class ReportsExportService {
     }
     const range = parseReportRange(query.dateFrom, query.dateTo);
     const komunitasId = query.komunitasId?.trim() || undefined;
-    const subtitle = [`Periode ${dayLabel(range.from)} - ${dayLabel(range.to)}`];
-    if (komunitasId) {
-      const k = await this.prisma.komunitas.findUnique({ where: { id: komunitasId }, select: { name: true } });
-      subtitle.push(`Komunitas: ${k?.name ?? komunitasId}`);
-    }
-    subtitle.push(`Dibuat ${new Date().toLocaleString('id-ID', { ...WIB, dateStyle: 'medium', timeStyle: 'short' })} WIB`);
+    const subtitle: string[] = [];
 
     const df = range.from.toISOString();
     const dt = range.to.toISOString();
     const opts = { komunitasId };
     let table: ExportTable;
+
+    if (bagian === 'lengkap') {
+      const isi = await susunLaporanLengkap(this.reports, this.prisma, user, { dateFrom: df, dateTo: dt, komunitasId });
+      const buffer =
+        format === 'pdf' ? await renderLaporanLengkap(isi) : format === 'xlsx' ? await renderLaporanXlsx(isi) : renderLaporanCsv(isi);
+      const count = isi.bagian.reduce((a, b) => a + b.rows.length, 0);
+      return this.selesai({ query, user, range, bagian, rincian, komunitasId, format, buffer, count, truncated: false });
+    }
 
     if (bagian === 'ringkasan') {
       const s = (await this.reports.getSummary(df, dt, user.id, { ...opts, compare: 'prev' })) as Required<ReportSummary>;
@@ -122,7 +130,7 @@ export class ReportsExportService {
           { key: 'sekarang', header: 'Periode ini', type: 'num' },
           { key: 'lalu', header: 'Periode lalu', type: 'num' },
           { key: 'selisih', header: 'Selisih', type: 'num' },
-          { key: 'persen', header: 'Perubahan', type: 'pct' }
+          { key: 'persen', header: 'Perubahan', type: 'pct', kosong: 'Periode lalu 0' }
         ],
         rows: defs.map(([indikator, satuan, v]) => ({ indikator, satuan, ...v }))
       };
@@ -140,7 +148,7 @@ export class ReportsExportService {
           { key: 'anggotaBersetor', header: 'Anggota bersetor', type: 'int' },
           { key: 'poin', header: 'Poin', type: 'int' },
           { key: 'rpBelumDiselesaikan', header: 'Rp belum diselesaikan', type: 'rp' },
-          { key: 'deltaBerat', header: 'Perubahan berat', type: 'pct' }
+          { key: 'deltaBerat', header: 'Perubahan berat', type: 'pct', kosong: 'Periode lalu 0' }
         ],
         rows: r.items.map((i) => ({
           name: i.name,
@@ -179,7 +187,7 @@ export class ReportsExportService {
           { key: 'percentage', header: 'Pangsa', type: 'pct' },
           { key: 'previousWeightKg', header: 'Periode lalu (kg)', type: 'kg' },
           { key: 'deltaKg', header: 'Selisih (kg)', type: 'kg' },
-          { key: 'deltaPercent', header: 'Perubahan', type: 'pct' }
+          { key: 'deltaPercent', header: 'Perubahan', type: 'pct', kosong: 'Periode lalu 0' }
         ],
         rows,
         footer: {
@@ -296,36 +304,83 @@ export class ReportsExportService {
     table = { ...table, rows: limited.rows, ...(limited.truncated ? { footer: undefined } : {}) };
     if (limited.truncated)
       table.subtitle = [...(table.subtitle ?? []), `Dibatasi ${EXPORT_MAX_ROWS.toLocaleString('id-ID')} baris pertama.`];
+    const asal = await susunAsalLaporan(this.prisma, user, range, komunitasId, BERPEMBANDING.has(bagian));
+    const buffer =
+      format === 'pdf'
+        ? await renderLaporanLengkap({
+            judul: table.title,
+            asal: asal.asal,
+            kaki: asal.kaki,
+            kotak: (table.kpis ?? []).map((k) => ({ label: k.label, nilai: k.value })),
+            bagian: [
+              {
+                judul: 'Rincian',
+                keterangan: table.subtitle?.join(' ') || undefined,
+                columns: table.columns,
+                rows: table.rows,
+                footer: table.footer,
+                kosong: 'Tidak ada data pada periode ini.'
+              }
+            ],
+            mendatar: table.columns.length > 6
+          })
+        : await renderExport(format, { ...table, asal: asal.asal, kolomCsv: asal.kolomCsv });
+    return this.selesai({
+      query,
+      user,
+      range,
+      bagian,
+      rincian,
+      komunitasId,
+      format,
+      buffer,
+      count: limited.rows.length,
+      truncated: limited.truncated
+    });
+  }
+
+  /** Catat ekspor di jejak audit lalu bentuk berkas siap kirim. */
+  private async selesai(h: {
+    query: ReportExportQuery;
+    user: AuthUser;
+    range: ReturnType<typeof parseReportRange>;
+    bagian: ReportBagian;
+    rincian: Rincian;
+    komunitasId?: string;
+    format: ExportFormat;
+    buffer: Buffer;
+    count: number;
+    truncated: boolean;
+  }): Promise<ReportExportFile> {
     // Jejak ekspor menulis komunitasId (FK): pastikan ada sebelum menulis (sesudah pagar peran/wilayah di ReportsService).
-    await assertKomunitasAdaUntukJejak(this.prisma, komunitasId);
-    const buffer = await renderExport(format, table);
+    await assertKomunitasAdaUntukJejak(this.prisma, h.komunitasId);
     await this.prisma.auditLog.create({
       data: {
-        actorId: user.id,
+        actorId: h.user.id,
         action: 'REPORT_EXPORTED',
         entityType: 'Report',
-        entityId: bagian,
-        komunitasId: komunitasId ?? null,
+        entityId: h.bagian,
+        komunitasId: h.komunitasId ?? null,
         diff: {
-          format,
-          bagian,
-          rincian,
-          status: query.status ?? null,
-          typeId: query.typeId ?? null,
-          dateFrom: df,
-          dateTo: dt,
-          count: limited.rows.length,
-          truncated: limited.truncated
+          format: h.format,
+          bagian: h.bagian,
+          rincian: h.rincian,
+          status: h.query.status ?? null,
+          typeId: h.query.typeId ?? null,
+          dateFrom: h.range.from.toISOString(),
+          dateTo: h.range.to.toISOString(),
+          count: h.count,
+          truncated: h.truncated
         }
       }
     });
     return {
-      buffer,
-      filename: exportFilename(`laporan-${bagian}`, dayKey(range.from), dayKey(range.to), format),
-      contentType: EXPORT_MIME[format],
-      format,
-      count: limited.rows.length,
-      truncated: limited.truncated
+      buffer: h.buffer,
+      filename: exportFilename(`laporan-${h.bagian}`, dayKey(h.range.from), dayKey(h.range.to), h.format),
+      contentType: EXPORT_MIME[h.format],
+      format: h.format,
+      count: h.count,
+      truncated: h.truncated
     };
   }
 }

@@ -51,7 +51,7 @@
     "test:fitur": "tsx --test src/events/events-register-membership.spec.ts src/waste-catalog/waste-catalog-facility-besi.spec.ts src/waste-transactions/waste-transactions-self-report-flag.spec.ts",
     "test:risiko": "tsx --test src/common/validasi-risiko.spec.ts src/auth/auth-avatar-mfa.spec.ts src/komunitas/komunitas-publik-verifikasi.spec.ts src/waste-transactions/waste-transactions-jejak-uang.spec.ts",
     "test:metrik": "tsx --test src/reports/metrik-angka.spec.ts",
-    "test:tampilan": "tsx --test src/common/validasi-pesan.spec.ts src/waste-transactions/waste-type-label.spec.ts src/reports/laporan-batas.spec.ts",
+    "test:tampilan": "tsx --test src/common/validasi-pesan.spec.ts src/waste-transactions/waste-type-label.spec.ts src/reports/laporan-batas.spec.ts src/reports/laporan-pdf.spec.ts",
     "test:buntu": "tsx --test src/auth/auth-komunitas-ditolak.spec.ts",
     "test:status-akun": "tsx --test src/auth/auth-status-akun.spec.ts",
     "test:notifikasi": "tsx --test src/notifications/notifikasi-peristiwa.spec.ts",
