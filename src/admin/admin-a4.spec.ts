@@ -563,7 +563,7 @@ describe('A4 Pengetahuan', () => {
     assert.equal((await prisma.knowledgeArticle.findUniqueOrThrow({ where: { id: art2.id } })).status, 'ARSIP');
 
     const pusat = await newArticle(superAdmin);
-    assert.equal((await knowledge.setStatus(pusat.id, { status: 'ARSIP' }, adminA)).status, 'ARSIP');
+    assert.equal((await knowledge.setStatus(pusat.id, { status: 'ARSIP' }, superAdmin)).status, 'ARSIP');
     // Pengurus mengarsipkan kontennya sendiri tanpa alasan (perilaku lama)
     const own = await newArticle(pengurusA.auth);
     assert.equal((await knowledge.setStatus(own.id, { status: 'ARSIP' }, pengurusA.auth)).status, 'ARSIP');
@@ -584,7 +584,8 @@ describe('A4 Pengetahuan', () => {
 
     const pusat = await newArticle(superAdmin);
     await knowledge.setStatus(pusat.id, { status: 'ARSIP' }, superAdmin);
-    assert.deepEqual(await knowledge.remove(pusat.id, adminA), { deleted: true, id: pusat.id });
+    await rejectsWith(knowledge.remove(pusat.id, adminA), ForbiddenException);
+    assert.deepEqual(await knowledge.remove(pusat.id, superAdmin), { deleted: true, id: pusat.id });
   });
 
   it('PATCH articles/bulk-status: hanya konten pusat; konten komunitas dilewati; non-Admin 403', async () => {
@@ -592,13 +593,14 @@ describe('A4 Pengetahuan', () => {
     const p2 = await newArticle(superAdmin);
     const k1 = await newArticle(pengurusA.auth);
     await rejectsWith(knowledge.bulkStatus({ ids: [p1.id], status: 'ARSIP' }, pengurusA.auth), ForbiddenException);
-    const res = await knowledge.bulkStatus({ ids: [p1.id, p2.id, k1.id, 'tidak-ada'], status: 'ARSIP' }, adminA);
+    const res = await knowledge.bulkStatus({ ids: [p1.id, p2.id, k1.id, 'tidak-ada'], status: 'ARSIP' }, superAdmin);
     assert.equal(res.total, 4);
     assert.equal(res.berhasil, 2);
     assert.equal(res.dilewati, 2);
     assert.equal(res.hasil.find((h) => h.id === k1.id)?.status, 'DILEWATI');
     assert.equal((await prisma.knowledgeArticle.findUniqueOrThrow({ where: { id: k1.id } })).status, 'TAYANG');
-    const pub = await knowledge.bulkStatus({ ids: [p1.id, p2.id], status: 'TAYANG' }, adminA);
+    await rejectsWith(knowledge.bulkStatus({ ids: [p1.id], status: 'TAYANG' }, adminA), ForbiddenException);
+    const pub = await knowledge.bulkStatus({ ids: [p1.id, p2.id], status: 'TAYANG' }, superAdmin);
     assert.equal(pub.berhasil, 2);
   });
 
@@ -607,6 +609,7 @@ describe('A4 Pengetahuan', () => {
     const f2 = await newArticle(superAdmin, { kind: 'FAQ' });
     const art = await newArticle(superAdmin);
     await rejectsWith(knowledge.reorderFaq([{ id: f1.id, sortOrder: 1 }], pengurusA.auth), ForbiddenException);
+    await rejectsWith(knowledge.reorderFaq([{ id: f1.id, sortOrder: 1 }], adminA), ForbiddenException);
     await rejectsWith(knowledge.reorderFaq([{ id: art.id, sortOrder: 1 }], superAdmin), BadRequestException);
     await rejectsWith(knowledge.reorderFaq([{ id: f1.id, sortOrder: -1 }], superAdmin), BadRequestException);
     await rejectsWith(knowledge.reorderFaq([], superAdmin), BadRequestException);
@@ -623,6 +626,51 @@ describe('A4 Pengetahuan', () => {
     assert.equal((await prisma.knowledgeArticle.findUniqueOrThrow({ where: { id: f1.id } })).sortOrder, 7);
     assert.equal((await prisma.knowledgeArticle.findUniqueOrThrow({ where: { id: f2.id } })).sortOrder, 3);
     assert.ok((await prisma.auditLog.count({ where: { actorId: superAdmin.id, action: 'KNOWLEDGE_FAQ_REORDERED' } })) >= 1);
+  });
+
+  it('konten pusat dan FAQ baca saja untuk Admin Wilayah; konten komunitas sewilayah tetap boleh, tidak bisa dijadikan pusat atau dipindah ke luar wilayah', async () => {
+    const pusat = await newArticle(superAdmin);
+    const faq = await newArticle(superAdmin, { kind: 'FAQ' });
+    assert.equal(((await knowledge.findBySlug(pusat.slug, adminA)) as { id: string }).id, pusat.id);
+    for (const id of [pusat.id, faq.id]) {
+      await rejectsWith(knowledge.update(id, { title: 'Judul baru' } as never, adminA), ForbiddenException);
+      for (const status of ['DRAFT', 'ARSIP'] as const) await rejectsWith(knowledge.setStatus(id, { status }, adminA), ForbiddenException);
+    }
+    await rejectsWith(newArticle(adminA), ForbiddenException);
+    await rejectsWith(newArticle(adminA, { kind: 'FAQ' }), ForbiddenException);
+    await rejectsWith(newArticle(adminA, { kind: 'FAQ', komunitasId: kA.id }), ForbiddenException);
+    await rejectsWith(newArticle(adminA, { komunitasId: kC.id }), ForbiddenException);
+
+    const milikA = await newArticle(adminA, { komunitasId: kA.id });
+    await rejectsWith(knowledge.update(milikA.id, { komunitasId: '' } as never, adminA), ForbiddenException);
+    await rejectsWith(knowledge.update(milikA.id, { komunitasId: kC.id } as never, adminA), ForbiddenException);
+    await rejectsWith(knowledge.update(milikA.id, { kind: 'FAQ' } as never, adminA), ForbiddenException);
+    assert.equal((await knowledge.update(milikA.id, { title: 'Judul komunitas' } as never, adminA)).title, 'Judul komunitas');
+  });
+
+  it('buat, ubah, tayang, kembali ke draf, dan arsip konten pusat tercatat di audit; tanpa perubahan tidak dicatat; Pengurus tidak dicatat sebagai Admin', async () => {
+    const a = await newArticle(superAdmin, { status: 'DRAFT' });
+    const satu = async (action: string) => {
+      const rows = await auditOf(a.id, action);
+      assert.equal(rows.length, 1, action);
+      assert.equal(rows[0].actorId, superAdmin.id);
+      return rows[0].diff as { byAdmin?: boolean; fields?: string[]; status?: unknown };
+    };
+    assert.equal((await satu('KNOWLEDGE_ARTICLE_CREATED')).byAdmin, true);
+    await knowledge.update(a.id, { title: 'Judul diperbarui' } as never, superAdmin);
+    assert.deepEqual((await satu('KNOWLEDGE_ARTICLE_UPDATED')).fields, ['title']);
+    await knowledge.update(a.id, { title: 'Judul diperbarui', wasteCodes: [], tags: [] } as never, superAdmin);
+    await satu('KNOWLEDGE_ARTICLE_UPDATED');
+    await knowledge.setStatus(a.id, { status: 'TAYANG' }, superAdmin);
+    await knowledge.setStatus(a.id, { status: 'TAYANG' }, superAdmin);
+    assert.deepEqual((await satu('KNOWLEDGE_ARTICLE_PUBLISHED')).status, { from: 'DRAFT', to: 'TAYANG' });
+    await knowledge.setStatus(a.id, { status: 'DRAFT' }, superAdmin);
+    assert.deepEqual((await satu('KNOWLEDGE_ARTICLE_DRAFTED')).status, { from: 'TAYANG', to: 'DRAFT' });
+    await knowledge.update(a.id, { status: 'ARSIP' } as never, superAdmin);
+    assert.deepEqual((await satu('KNOWLEDGE_ARTICLE_ARCHIVED')).status, { from: 'DRAFT', to: 'ARSIP' });
+
+    const own = await newArticle(pengurusA.auth);
+    assert.equal(await prisma.auditLog.count({ where: { entityId: own.id } }), 0);
   });
 
   it('GET summary: hitungan per status dan pemilik; Admin Wilayah hanya wilayahnya; anggota 403', async () => {

@@ -62,6 +62,23 @@ describe('C01: respons admin tanpa kolom rahasia', () => {
   });
 });
 
+describe('Terakhir aktif', () => {
+  it('diisi dari sesi terbaru; null bila pengguna belum pernah masuk', async () => {
+    const pernah = await makeUser(prisma);
+    const belum = await makeUser(prisma);
+    const terbaru = new Date('2026-12-20T03:00:00.000Z');
+    for (const lastUsedAt of [new Date('2026-12-01T03:00:00.000Z'), terbaru]) {
+      await prisma.userSession.create({
+        data: { userId: pernah.id, familyId: pernah.id, expiresAt: terbaru, revokedAt: terbaru, lastUsedAt }
+      });
+    }
+    assert.equal((await users.getSummary(pernah.id)).lastActiveAt, terbaru.toISOString());
+    assert.equal((await users.getSummary(belum.id)).lastActiveAt, null);
+    const daftar = await users.list({ search: pernah.email } as never);
+    assert.equal(daftar.items.find((u) => u.id === pernah.id)?.lastActiveAt, terbaru.toISOString());
+  });
+});
+
 describe('C02: pembatas PATCH /users/:id/status', () => {
   // Harus berjalan pertama di berkas ini: tes lain membuat pemegang SUPER_ADMIN aktif yang baru dibersihkan di akhir.
   it('super_admin_terakhir_yang_aktif_tidak_bisa_disuspend', async () => {

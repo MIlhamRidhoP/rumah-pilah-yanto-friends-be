@@ -97,10 +97,12 @@ export class UsersService {
       this.prisma.user.count({ where })
     ]);
 
+    const lastActive = await this.lastActiveByUser(items.map((u) => u.id));
+
     return {
       // Tambahan khusus daftar: wilayah tugas per peran global (null = Super Admin atau belum ada wilayah). Respons ringkasan lain tidak berubah.
       items: items.map((u) => ({
-        ...this.toSummary(u),
+        ...this.toSummary(u, lastActive.get(u.id)),
         globalRoles: u.globalRoles.map((r) => ({ role: r.role as GlobalRole, regionScope: r.regionScope?.trim() || null })),
         regionScope: u.globalRoles[0]?.regionScope?.trim() || null
       })),
@@ -132,7 +134,8 @@ export class UsersService {
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         include: USER_SUMMARY_INCLUDE
       });
-      items.push(...batch.map((u) => this.toSummary(u)));
+      const lastActive = await this.lastActiveByUser(batch.map((u) => u.id));
+      items.push(...batch.map((u) => this.toSummary(u, lastActive.get(u.id))));
       if (batch.length < batchSize) break;
     }
     await this.prisma.auditLog.create({
@@ -221,7 +224,14 @@ export class UsersService {
     };
   }
 
-  private toSummary(u: UserWithSummaryRelations): UserSummary {
+  /** Waktu terakhir sesi masuk atau diperbarui per pengguna (sesi berputar saat token disegarkan). Tidak ada sesi = belum pernah masuk. */
+  private async lastActiveByUser(ids: string[]): Promise<Map<string, Date>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.prisma.userSession.groupBy({ by: ['userId'], where: { userId: { in: ids } }, _max: { lastUsedAt: true } });
+    return new Map(rows.flatMap((r) => (r._max.lastUsedAt ? [[r.userId, r._max.lastUsedAt] as const] : [])));
+  }
+
+  private toSummary(u: UserWithSummaryRelations, lastActiveAt: Date | undefined): UserSummary {
     return {
       id: u.id,
       name: u.name,
@@ -238,7 +248,7 @@ export class UsersService {
         // UD04: tabel Pengguna menampilkan keanggotaan ACTIVE dan menandai yang nonaktif.
         status: m.status
       })),
-      lastActiveAt: null,
+      lastActiveAt: lastActiveAt?.toISOString() ?? null,
       createdAt: u.createdAt.toISOString()
     };
   }
@@ -246,7 +256,7 @@ export class UsersService {
   async getSummary(id: string, actorId?: string): Promise<UserSummary> {
     if (actorId) await this.assertUserInActorRegion(id, actorId);
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id }, include: USER_SUMMARY_INCLUDE });
-    return this.toSummary(user);
+    return this.toSummary(user, (await this.lastActiveByUser([user.id])).get(user.id));
   }
 
   async stats(actorId?: string) {
@@ -893,6 +903,6 @@ export class UsersService {
           include: USER_SUMMARY_INCLUDE
         })
       : null;
-    return user ? this.toSummary(user) : null;
+    return user ? this.toSummary(user, (await this.lastActiveByUser([user.id])).get(user.id)) : null;
   }
 }

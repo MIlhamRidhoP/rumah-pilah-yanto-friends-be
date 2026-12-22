@@ -106,6 +106,22 @@ export function excerptOf(content: KnowledgeContent): string {
   return text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH)}...` : text;
 }
 
+const PESAN_KONTEN_PUSAT = 'Konten pusat dan FAQ hanya dapat dikelola Super Admin. Admin Wilayah hanya dapat melihat.';
+
+/** Kolom isi yang dibandingkan untuk jejak audit ubah konten (status dicatat terpisah). */
+const KOLOM_JEJAK = [
+  'title',
+  'summary',
+  'kind',
+  'visibility',
+  'komunitasId',
+  'content',
+  'body',
+  'tags',
+  'coverImageUrl',
+  'imageUrls'
+] as const;
+
 @Injectable()
 export class KnowledgeHubService {
   constructor(
@@ -323,12 +339,36 @@ export class KnowledgeHubService {
     if (!scope.isAdmin && (!existing.komunitasId || !scope.komunitasIds.includes(existing.komunitasId))) {
       throw new ForbiddenException('Anda hanya dapat mengelola konten milik komunitas Anda sendiri');
     }
-    // Admin A4: Admin Wilayah hanya menyentuh konten komunitas sewilayahnya (konten pusat tetap terbuka); tanpa wilayah 403.
-    if (scope.isAdmin && actor) {
-      await regionScopeForActor(this.prisma, actor.id);
-      if (existing.komunitasId) await assertAdminRegionForKomunitas(this.prisma, actor, existing.komunitasId);
-    }
+    // Admin A4: Admin Wilayah hanya menyentuh konten komunitas sewilayahnya; konten pusat baca saja; tanpa wilayah 403.
+    if (scope.isAdmin && actor) await this.assertAdminOwner(actor, existing.komunitasId);
     return scope;
+  }
+
+  /** Pagar pemilik untuk Admin: konten komunitas harus sewilayah, konten pusat (termasuk FAQ) hanya Super Admin (sama seperti hadiah dan event Global). */
+  private async assertAdminOwner(actor: AuthUser, komunitasId: string | null | undefined): Promise<void> {
+    const region = await regionScopeForActor(this.prisma, actor.id);
+    if (komunitasId) await assertAdminRegionForKomunitas(this.prisma, actor, komunitasId);
+    else if (region) throw new ForbiddenException(PESAN_KONTEN_PUSAT);
+  }
+
+  /** Jejak audit untuk perubahan konten oleh Admin (dibuat, diubah, ditayangkan, dikembalikan ke draf, diarsipkan). */
+  private async recordAdminChange(
+    article: { id: string; title: string; kind: string; komunitasId: string | null },
+    actor: AuthUser,
+    action: string,
+    diff: Record<string, unknown>
+  ): Promise<void> {
+    if (!actor.globalRole) return;
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: actor.id,
+        action,
+        entityType: 'KnowledgeArticle',
+        entityId: article.id,
+        komunitasId: article.komunitasId,
+        diff: { title: article.title, kind: article.kind, ...diff, byAdmin: true } as never
+      }
+    });
   }
 
   /** Admin A4: filter wilayah untuk Admin Wilayah (konten pusat + konten komunitas sewilayah); null = tanpa batas. */
@@ -596,6 +636,8 @@ export class KnowledgeHubService {
         throw new ForbiddenException('Anda hanya dapat membuat konten untuk komunitas Anda sendiri');
       }
       targetKomunitasId = targetKomunitasId ?? scope.komunitasIds[0];
+    } else {
+      await this.assertAdminOwner(actor, kind === 'FAQ' ? null : targetKomunitasId);
     }
 
     const title = this.assertTitle(dto.title);
@@ -632,6 +674,7 @@ export class KnowledgeHubService {
       tags,
       wasteCodes: { create: codes.map((code) => ({ code })) }
     }));
+    await this.recordAdminChange(created, actor, 'KNOWLEDGE_ARTICLE_CREATED', { status: created.status });
     return (await this.toArticles([created]))[0];
   }
 
@@ -644,6 +687,9 @@ export class KnowledgeHubService {
       if (dto.komunitasId !== undefined && (dto.komunitasId || null) !== existing.komunitasId) {
         throw new ForbiddenException('Komunitas pemilik konten tidak dapat dipindahkan keluar dari komunitas Anda');
       }
+    } else if (dto.kind === 'FAQ' || dto.komunitasId !== undefined) {
+      // Admin Wilayah tidak boleh menjadikan konten komunitas sebagai konten pusat/FAQ atau memindahkannya ke luar wilayah.
+      await this.assertAdminOwner(actor, dto.kind === 'FAQ' ? null : dto.komunitasId);
     }
 
     const title = dto.title !== undefined ? this.assertTitle(dto.title) : undefined;
@@ -672,6 +718,9 @@ export class KnowledgeHubService {
     if ((status === 'TAYANG' || (status === undefined && existing.status === 'TAYANG')) && finalContent.blocks.length === 0) {
       throw new BadRequestException('Konten wajib memiliki minimal satu blok isi sebelum ditayangkan');
     }
+    const codesBefore = codesResult
+      ? await this.prisma.knowledgeArticleWasteCode.findMany({ where: { articleId: id }, select: { code: true } })
+      : [];
     const updated = await this.prisma.knowledgeArticle.update({
       where: { id },
       data: {
@@ -691,8 +740,31 @@ export class KnowledgeHubService {
       },
       include: { wasteCodes: { select: { code: true } } }
     });
+    const fields: string[] = KOLOM_JEJAK.filter((k) => JSON.stringify(existing[k]) !== JSON.stringify(updated[k]));
+    const codeSet = new Set(codesBefore.map((c) => c.code));
+    if (codesResult && (codeSet.size !== updated.wasteCodes.length || updated.wasteCodes.some((c) => !codeSet.has(c.code)))) {
+      fields.push('wasteCodes');
+    }
+    if (fields.length > 0) await this.recordAdminChange(updated, actor, 'KNOWLEDGE_ARTICLE_UPDATED', { fields });
     if (archiveReason) await this.recordAdminArchive(existing, actor, archiveReason);
+    else await this.recordAdminStatus(existing, updated, actor);
     return (await this.toArticles([updated]))[0];
+  }
+
+  /** Jejak perubahan status oleh Admin; tidak mencatat bila status tidak berubah. */
+  private async recordAdminStatus(
+    existing: { status: string },
+    updated: { id: string; title: string; kind: string; komunitasId: string | null; status: string },
+    actor: AuthUser
+  ): Promise<void> {
+    if (existing.status === updated.status) return;
+    const action =
+      updated.status === 'TAYANG'
+        ? 'KNOWLEDGE_ARTICLE_PUBLISHED'
+        : updated.status === 'ARSIP'
+          ? 'KNOWLEDGE_ARTICLE_ARCHIVED'
+          : 'KNOWLEDGE_ARTICLE_DRAFTED';
+    await this.recordAdminChange(updated, actor, action, { status: { from: existing.status, to: updated.status } });
   }
 
   /**
@@ -771,6 +843,7 @@ export class KnowledgeHubService {
       include: { wasteCodes: { select: { code: true } } }
     });
     if (archiveReason) await this.recordAdminArchive(existing, actor, archiveReason);
+    else await this.recordAdminStatus(existing, updated, actor);
     return (await this.toArticles([updated]))[0];
   }
 
@@ -818,7 +891,7 @@ export class KnowledgeHubService {
   async bulkStatus(dto: BulkArticleStatusDto, actor: AuthUser) {
     const scope = this.assertCanManage(actor);
     if (!scope.isAdmin) throw new ForbiddenException('Hanya Admin yang dapat mengubah status banyak konten sekaligus');
-    await regionScopeForActor(this.prisma, actor.id);
+    await this.assertAdminOwner(actor, null);
     const ids = [...new Set(dto.ids)];
     const rows = new Map(
       (
@@ -853,7 +926,7 @@ export class KnowledgeHubService {
   async reorderFaq(items: ReorderFaqItemDto[], actor: AuthUser) {
     const scope = this.assertCanManage(actor);
     if (!scope.isAdmin) throw new ForbiddenException('Urutan FAQ hanya dapat diatur oleh admin pusat');
-    await regionScopeForActor(this.prisma, actor.id);
+    await this.assertAdminOwner(actor, null);
     if (!Array.isArray(items) || items.length === 0) throw new BadRequestException('Daftar urutan FAQ wajib diisi');
     if (items.length > 200) throw new BadRequestException('Maksimal 200 FAQ per permintaan');
     const ids = items.map((i) => i?.id);
