@@ -131,12 +131,12 @@
     "@nestjs/schedule": "^4.1.2",
     "@nestjs/swagger": "^7.4.2",
     "@nestjs/throttler": "^6.4.0",
-    "basic-ftp": "^6.2.0",
+    "basic-ftp": "^6.2.6",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
     "exceljs": "^4.4.0",
-    "multer": "^2.0.0",
-    "nodemailer": "^9.0.5",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.10",
     "otpauth": "^9.5.2",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
@@ -169,5 +169,22 @@
     "tsconfig-paths": "^4.2.0",
     "tsx": "^4.23.12",
     "typescript": "^5.5.4"
+  },
+  "pnpm": {
+    "overrides": {
+      "multer@2": "^2.5.0",
+      "body-parser@1": "^1.20.9",
+      "proxy-addr@2": "^2.0.8",
+      "qs@6": "^6.16.1",
+      "file-type@20": "^21.3.4",
+      "js-yaml@4": "^4.3.3",
+      "lodash@4": "^4.18.1",
+      "unzipper@0.10": "^0.12.5",
+      "uuid@8": "^11.1.1",
+      "uuid@11": "^11.1.1",
+      "semver@7": "^7.8.6",
+      "brace-expansion@1": "^1.1.22",
+      "brace-expansion@2": "^2.1.8"
+    }
   }
 }
