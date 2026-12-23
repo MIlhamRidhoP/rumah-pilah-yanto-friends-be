@@ -781,7 +781,7 @@ export class UsersService {
    *
    * Super Admin-only: an Admin Wilayah can view the team but not add to it.
    */
-  async createAdmin(dto: { name: string; email: string; password: string }, actorId: string) {
+  async createAdmin(dto: { name: string; email: string; password: string; regionScope?: string }, actorId: string) {
     await this.authService.assertStillGlobalAdmin(actorId);
     if (!(await this.isSuperAdmin(actorId))) {
       throw new ForbiddenException('Hanya Super Admin yang dapat menambah admin baru');
@@ -790,6 +790,11 @@ export class UsersService {
     const email = dto.email.trim().toLowerCase();
     const existing = await findUserIdByEmail(this.prisma, email);
     if (existing) throw new BadRequestException('Email sudah terdaftar');
+
+    const regionScope = dto.regionScope?.trim();
+    if (!regionScope) {
+      throw new BadRequestException('Cakupan wilayah wajib diisi untuk Admin Wilayah');
+    }
 
     const user = await this.prisma.$transaction(async (tx) => {
       const created = await tx.user.create({
@@ -802,20 +807,20 @@ export class UsersService {
           status: 'ACTIVE'
         }
       });
-      await tx.globalRoleAssignment.create({ data: { userId: created.id, role: 'REGIONAL_ADMIN' } });
+      await tx.globalRoleAssignment.create({ data: { userId: created.id, role: 'REGIONAL_ADMIN', regionScope } });
       await tx.auditLog.create({
         data: {
           actorId,
           action: 'ADMIN_ACCOUNT_CREATED',
           entityType: 'User',
           entityId: created.id,
-          diff: { name: created.name, email: created.email, role: 'REGIONAL_ADMIN' }
+          diff: { name: created.name, email: created.email, role: 'REGIONAL_ADMIN', regionScope }
         }
       });
       return created;
     });
 
-    return { id: user.id, name: user.name, email: user.email, globalRole: 'REGIONAL_ADMIN' as const };
+    return { id: user.id, name: user.name, email: user.email, globalRole: 'REGIONAL_ADMIN' as const, regionScope };
   }
 
   /**
@@ -838,6 +843,10 @@ export class UsersService {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     // Akun DELETED adalah status akhir: tidak boleh diberi peran admin (C17).
     if (!user || user.status === 'DELETED') throw new NotFoundException('Pengguna tidak ditemukan');
+    const normalizedScope = regionScope?.trim() || null;
+    if (role === 'REGIONAL_ADMIN' && !normalizedScope) {
+      throw new BadRequestException('Cakupan wilayah wajib diisi untuk Admin Wilayah');
+    }
     // No token bump: a granted role is picked up on the target's next request, since
     // JwtStrategy re-reads roles from the DB. Bumping would needlessly log them out.
     // C03 / Keputusan tim No. 23: catat pemberian peran admin ke AuditLog.
@@ -845,8 +854,8 @@ export class UsersService {
       this.prisma.$transaction(async (tx) => {
         const assignment = await tx.globalRoleAssignment.upsert({
           where: { userId_role: { userId, role } },
-          create: { userId, role, regionScope },
-          update: { regionScope }
+          create: { userId, role, regionScope: normalizedScope },
+          update: { regionScope: normalizedScope }
         });
         await tx.auditLog.create({
           data: {
@@ -854,7 +863,7 @@ export class UsersService {
             action: 'ADMIN_GLOBAL_ROLE_ASSIGNED',
             entityType: 'User',
             entityId: userId,
-            diff: { role, regionScope: regionScope ?? null }
+            diff: { role, regionScope: normalizedScope }
           }
         });
         return assignment;

@@ -1634,7 +1634,7 @@ export class WasteTransactionsService {
       throw new ForbiddenException('Staf tidak dapat menghapus setoran atas nama dirinya sendiri');
     }
     if (transaction.status === 'VERIFIED' && !user.globalRole && !isPengurus) {
-      throw new ForbiddenException('Hanya petugas komunitas atau admin yang dapat menghapus setoran yang sudah diverifikasi');
+      throw new ForbiddenException('Hanya pengurus komunitas atau admin yang dapat menghapus setoran yang sudah diverifikasi');
     }
     if (isPengurus && !user.globalRole && !(await this.pengurusRules(transaction.komunitasId)).canDelete) {
       throw new ForbiddenException('Komunitas ini tidak mengizinkan Pengurus menghapus setoran. Aturan ini diatur di setelan komunitas.');

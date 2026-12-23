@@ -1,6 +1,6 @@
-import { IsEmail, IsString, MaxLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, MaxLength } from 'class-validator';
 import { NormalizeEmail } from '../../common/email';
-import { TanpaTandaKurung } from '../../common/validation';
+import { TanpaTandaKurung, Trim } from '../../common/validation';
 import { SandiBaru } from '../../common/sandi';
 
 export class CreateAdminUserDto {
@@ -15,4 +15,10 @@ export class CreateAdminUserDto {
 
   @SandiBaru()
   password!: string;
+
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @MaxLength(100)
+  regionScope?: string;
 }

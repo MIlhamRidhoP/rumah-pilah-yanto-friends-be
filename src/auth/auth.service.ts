@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { hashPassword, verifyPassword, VerificationStatus } from '@green-community/database';
+import { hashPassword, Prisma, verifyPassword, VerificationStatus } from '@green-community/database';
 import type { AuthUser } from '@green-community/types';
 import { toAuthUser, type UserWithRoles } from './auth-user.mapper';
 import { emailInsensitive, findUserIdByEmail, normalizeEmail } from '../common/email';
@@ -206,14 +206,32 @@ export class AuthService {
     // The account starts unverified and only becomes verified once the emailed OTP is
     // confirmed via verifyEmail(). Login itself doesn't gate on emailVerifiedAt, so an
     // undelivered email never locks someone out of their new account.
-    const user = await this.prisma.user.create({
-      data: {
-        email,
-        name: dto.name,
-        phone: dto.phone,
-        passwordHash: hashPassword(dto.password)
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          name: dto.name,
+          phone: dto.phone,
+          passwordHash: hashPassword(dto.password)
+        }
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        const dupe = await this.prisma.user.findFirst({
+          where: { OR: [{ email: emailInsensitive(email) }, ...(dto.phone ? [{ phone: dto.phone }] : [])] },
+          select: { email: true }
+        });
+        const target = Array.isArray(err.meta?.target) ? err.meta.target.join(',') : String(err.meta?.target ?? '');
+        const emailTaken = dupe ? dupe.email.toLowerCase() === email : target.includes('email') || !target.includes('phone');
+        throw coded(
+          BadRequestException,
+          emailTaken ? 'Email sudah terdaftar' : 'Nomor telepon sudah terdaftar',
+          emailTaken ? AUTH_ERROR_CODE.EMAIL_TAKEN : AUTH_ERROR_CODE.PHONE_TAKEN
+        );
       }
-    });
+      throw err;
+    }
 
     await this.issueEmailVerificationOtp(user.id, user.email);
   }
@@ -627,14 +645,22 @@ export class AuthService {
       data.avatarUrl !== undefined
         ? (await this.prisma.user.findUnique({ where: { id: userId }, select: { avatarUrl: true } }))?.avatarUrl
         : null;
-    const user = await this.prisma.user.update({
-      where: { id: userId },
-      data,
-      include: {
-        globalRoles: true,
-        memberships: { include: { komunitas: { select: { name: true, verificationStatus: true } } } }
+    let user;
+    try {
+      user = await this.prisma.user.update({
+        where: { id: userId },
+        data,
+        include: {
+          globalRoles: true,
+          memberships: { include: { komunitas: { select: { name: true, verificationStatus: true } } } }
+        }
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new BadRequestException('Nomor telepon sudah digunakan akun lain');
       }
-    });
+      throw err;
+    }
     // N9: folder avatars/<userId> hanya milik pengguna ini, jadi berkas lama aman dihapus.
     if (avatarLama && avatarLama !== data.avatarUrl) await this.media?.deleteOwnFile(avatarLama, [`avatars/${userId}`]);
     return { ...this.toAuthUser(user), phone: user.phone, phonePublic: user.phonePublic };
@@ -705,7 +731,7 @@ export class AuthService {
         where: { komunitasId: membership.komunitasId, role: membership.role, status: 'ACTIVE', id: { not: membership.id } }
       });
       if (others === 0) {
-        const label = membership.role === 'PENGURUS' ? 'petugas' : 'pencatat komunitas';
+        const label = membership.role === 'PENGURUS' ? 'pengurus komunitas' : 'petugas komunitas';
         throw new BadRequestException(
           `Anda ${label} terakhir yang aktif di salah satu komunitas. Tunjuk penggantinya lebih dulu sebelum menghapus akun.`
         );
@@ -970,13 +996,33 @@ export class AuthService {
         }
       });
       if (rotation?.replaceSessionId) {
-        await tx.userSession.update({
-          where: { id: rotation.replaceSessionId },
-          data: { replacedById: created.id, lastUsedAt: new Date() }
+        const now = new Date();
+        const claimed = await tx.userSession.updateMany({
+          where: {
+            id: rotation.replaceSessionId,
+            userId: user.id,
+            replacedById: null,
+            revokedAt: null,
+            expiresAt: { gt: now }
+          },
+          data: { replacedById: created.id, lastUsedAt: now }
         });
+        if (claimed.count === 0) {
+          // Pemakaian ulang token paralel (RFC 6819): batalkan sesi baru dan cabut seluruh keluarga sesi.
+          await tx.userSession.delete({ where: { id: created.id } });
+          await tx.userSession.updateMany({
+            where: { userId: user.id, familyId, revokedAt: null },
+            data: { revokedAt: now }
+          });
+          return null;
+        }
       }
       return created;
     });
+
+    if (!session) {
+      throw new UnauthorizedException('Refresh token tidak valid');
+    }
 
     const accessToken = this.jwt.sign(
       { sub: user.id, tokenVersion, sid: session.id, user },
