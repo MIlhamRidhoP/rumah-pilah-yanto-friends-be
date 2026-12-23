@@ -68,6 +68,7 @@ import {
 } from '../common/super-admin';
 import { komunitasInRegion, regionScopeForActor } from '../common/admin-wilayah';
 import { PENDING_OLDER_THAN_DAYS } from '../waste-transactions/waste-transactions-ringkasan.service';
+import { isSelfReportEnabledForKomunitas } from '../waste-transactions/self-report.flag';
 import { PointsWalletService } from '../points-wallet/points-wallet.service';
 import { SavingsService } from '../savings/savings.service';
 import { AUTH_ERROR_CODE, coded } from '../auth/auth-error-code';
@@ -607,7 +608,7 @@ export class KomunitasService {
       // Pengurus tahap 2: batas nominal pencairan (null = tanpa batas); anggota perlu tahu sebelum mengajukan.
       withdrawMinAmount: k.withdrawMinAmount,
       withdrawMaxAmount: k.withdrawMaxAmount,
-      selfReportEnabled: k.selfReportEnabled,
+      selfReportEnabled: isSelfReportEnabledForKomunitas(k.selfReportEnabled),
       backdateLimitDays: k.backdateLimitDays,
       correctionLimitDays: k.correctionLimitDays,
       pengurusCorrectionLimitDays: k.pengurusCorrectionLimitDays,
@@ -710,59 +711,87 @@ export class KomunitasService {
       );
     }
 
-    let slug = toSlug(dto.komunitasName);
-    let suffix = 1;
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      const existing = await this.prisma.komunitas.findUnique({ where: { slug } });
-      if (!existing) break;
-      suffix += 1;
-      slug = `${toSlug(dto.komunitasName)}-${suffix}`;
-    }
-
-    let memberCode = `${ROLE_PREFIX.PENGURUS}-${awalanKodeKomunitas(slug)}-001`;
-    let memberCodeSuffix = 1;
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      const existingCode = await this.prisma.komunitasMembership.findUnique({ where: { memberCode } });
-      if (!existingCode) break;
-      memberCodeSuffix += 1;
-      memberCode = `${ROLE_PREFIX.PENGURUS}-${awalanKodeKomunitas(slug)}-${String(memberCodeSuffix).padStart(3, '0')}`;
-    }
-
     // Admin A5 (A5-D4): bawaan platform berlaku hanya untuk komunitas BARU; komunitas lama tidak berubah.
     const platformDefaults = await loadKomunitasDefaults(this.prisma);
-    const komunitas = await this.prisma.komunitas.create({
-      data: {
-        ...platformDefaults,
-        name: dto.komunitasName,
-        slug,
-        // No free-text override: the narahubung name/phone derive from the pengurus below.
-        description: dto.description,
-        kecamatan: dto.kecamatan,
-        kelurahan: dto.kelurahan,
-        address: dto.address,
-        facilities: dto.facilities as WasteFacility[],
-        verificationStatus: 'PENDING',
-        memberships: {
-          create: {
-            role: 'PENGURUS',
-            memberCode,
-            user: {
+    const passwordHash = hashPassword(dto.password);
+    let komunitas;
+    const maxAttempts = 8;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      let slug = toSlug(dto.komunitasName);
+      let suffix = 1;
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const existing = await this.prisma.komunitas.findUnique({ where: { slug } });
+        if (!existing) break;
+        suffix += 1;
+        slug = `${toSlug(dto.komunitasName)}-${suffix}`;
+      }
+
+      let memberCode = `${ROLE_PREFIX.PENGURUS}-${awalanKodeKomunitas(slug)}-001`;
+      let memberCodeSuffix = 1;
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const existingCode = await this.prisma.komunitasMembership.findUnique({ where: { memberCode } });
+        if (!existingCode) break;
+        memberCodeSuffix += 1;
+        memberCode = `${ROLE_PREFIX.PENGURUS}-${awalanKodeKomunitas(slug)}-${String(memberCodeSuffix).padStart(3, '0')}`;
+      }
+
+      try {
+        komunitas = await this.prisma.komunitas.create({
+          data: {
+            ...platformDefaults,
+            name: dto.komunitasName,
+            slug,
+            // No free-text override: the narahubung name/phone derive from the pengurus below.
+            description: dto.description,
+            kecamatan: dto.kecamatan,
+            kelurahan: dto.kelurahan,
+            address: dto.address,
+            facilities: dto.facilities as WasteFacility[],
+            verificationStatus: 'PENDING',
+            memberships: {
               create: {
-                email,
-                name: dto.contactName,
-                phone: dto.contactPhone,
-                // The registrant supplied this number as the komunitas contact, so surface it.
-                phonePublic: true,
-                passwordHash: hashPassword(dto.password)
+                role: 'PENGURUS',
+                memberCode,
+                user: {
+                  create: {
+                    email,
+                    name: dto.contactName,
+                    phone: dto.contactPhone,
+                    // The registrant supplied this number as the komunitas contact, so surface it.
+                    phonePublic: true,
+                    passwordHash
+                  }
+                }
               }
             }
+          },
+          include: { memberships: true }
+        });
+        break;
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+          const dupeUser = await this.prisma.user.findFirst({
+            where: { OR: [{ email: emailInsensitive(email) }, { phone: dto.contactPhone }] },
+            select: { email: true }
+          });
+          if (dupeUser) {
+            const emailTaken = dupeUser.email.toLowerCase() === email;
+            throw coded(
+              BadRequestException,
+              emailTaken ? 'Email sudah terdaftar' : 'Nomor telepon sudah terdaftar',
+              emailTaken ? AUTH_ERROR_CODE.EMAIL_TAKEN : AUTH_ERROR_CODE.PHONE_TAKEN
+            );
           }
+          if (attempt < maxAttempts - 1) continue;
         }
-      },
-      include: { memberships: true }
-    });
+        throw err;
+      }
+    }
+    if (!komunitas) {
+      throw new ConflictException('Pendaftaran komunitas bentrok, silakan coba lagi');
+    }
 
     // The registering pengurus is the komunitas's default narahubung.
     await this.prisma.komunitas.update({
@@ -3392,10 +3421,14 @@ export class KomunitasService {
       const rejectionReason = dto.reason?.trim() || null;
       if (!rejectionReason || rejectionReason.length > 300) throw new BadRequestException(PESAN_ALASAN_TOLAK);
       const rejected = await this.prisma.$transaction(async (tx) => {
-        const row = await tx.komunitasJoinRequest.update({
-          where: { id: requestId },
+        const claimed = await tx.komunitasJoinRequest.updateMany({
+          where: { id: requestId, komunitasId, status: 'PENDING' },
           data: { status: 'REJECTED', resolvedAt: new Date(), resolvedById: actorId, rejectionReason }
         });
+        if (claimed.count === 0) {
+          throw new ConflictException('Permintaan ini sudah diproses.');
+        }
+        const row = await tx.komunitasJoinRequest.findUniqueOrThrow({ where: { id: requestId } });
         await tx.auditLog.create({
           data: {
             actorId,
@@ -3403,7 +3436,7 @@ export class KomunitasService {
             entityType: 'KomunitasJoinRequest',
             entityId: requestId,
             komunitasId,
-            diff: { userId: request.userId, status: { from: request.status, to: 'REJECTED' }, reason: rejectionReason }
+            diff: { userId: request.userId, status: { from: 'PENDING', to: 'REJECTED' }, reason: rejectionReason }
           }
         });
         return row;
@@ -3420,39 +3453,45 @@ export class KomunitasService {
     }
 
     const komunitas = await this.prisma.komunitas.findUniqueOrThrow({ where: { id: komunitasId } });
-    const existingMembership = await this.prisma.komunitasMembership.findUnique({
-      where: { userId_komunitasId_role: { userId: request.userId, komunitasId, role: 'ANGGOTA' } }
-    });
 
-    const approved = await this.prisma.$transaction(async (tx) => {
-      if (existingMembership) {
-        // RT/RW dari permintaan disalin hanya bila keanggotaan belum punya.
-        await tx.komunitasMembership.update({
-          where: { id: existingMembership.id },
-          data: { status: 'ACTIVE', ...(request.rtRw && !existingMembership.rtRw ? { rtRw: request.rtRw } : {}) }
+    const approved = await ulangBilaBentrokUnik(() =>
+      this.prisma.$transaction(async (tx) => {
+        const claimed = await tx.komunitasJoinRequest.updateMany({
+          where: { id: requestId, komunitasId, status: 'PENDING' },
+          data: { status: 'APPROVED', resolvedAt: new Date(), resolvedById: actorId }
         });
-      } else {
-        const memberCode = await this.generateMemberCode(komunitas.slug, komunitasId, 'ANGGOTA');
-        await tx.komunitasMembership.create({
-          data: { userId: request.userId, komunitasId, role: 'ANGGOTA', memberCode, rtRw: request.rtRw }
-        });
-      }
-      const row = await tx.komunitasJoinRequest.update({
-        where: { id: requestId },
-        data: { status: 'APPROVED', resolvedAt: new Date(), resolvedById: actorId }
-      });
-      await tx.auditLog.create({
-        data: {
-          actorId,
-          action: 'KOMUNITAS_JOIN_REQUEST_APPROVED',
-          entityType: 'KomunitasJoinRequest',
-          entityId: requestId,
-          komunitasId,
-          diff: { userId: request.userId, status: { from: request.status, to: 'APPROVED' } }
+        if (claimed.count === 0) {
+          throw new ConflictException('Permintaan ini sudah diproses.');
         }
-      });
-      return row;
-    });
+        const existingMembership = await tx.komunitasMembership.findUnique({
+          where: { userId_komunitasId_role: { userId: request.userId, komunitasId, role: 'ANGGOTA' } }
+        });
+        if (existingMembership) {
+          // RT/RW dari permintaan disalin hanya bila keanggotaan belum punya.
+          await tx.komunitasMembership.update({
+            where: { id: existingMembership.id },
+            data: { status: 'ACTIVE', ...(request.rtRw && !existingMembership.rtRw ? { rtRw: request.rtRw } : {}) }
+          });
+        } else {
+          const memberCode = await this.generateMemberCode(komunitas.slug, komunitasId, 'ANGGOTA');
+          await tx.komunitasMembership.create({
+            data: { userId: request.userId, komunitasId, role: 'ANGGOTA', memberCode, rtRw: request.rtRw }
+          });
+        }
+        const row = await tx.komunitasJoinRequest.findUniqueOrThrow({ where: { id: requestId } });
+        await tx.auditLog.create({
+          data: {
+            actorId,
+            action: 'KOMUNITAS_JOIN_REQUEST_APPROVED',
+            entityType: 'KomunitasJoinRequest',
+            entityId: requestId,
+            komunitasId,
+            diff: { userId: request.userId, status: { from: 'PENDING', to: 'APPROVED' } }
+          }
+        });
+        return row;
+      })
+    );
 
     this.notifications
       .notify(request.userId, 'VERIFICATION', 'Permintaan bergabung diterima', `Anda kini anggota ${komunitasName}. Selamat datang!`, {

@@ -702,32 +702,56 @@ export class CommunityFeedService {
     await this.loadAccessiblePost(postId, actor, 'write');
     const userId = actor.id;
 
-    const existingLike = await this.prisma.postLike.findUnique({
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existingLike = await this.prisma.postLike.findUnique({
+        where: { postId_userId: { postId, userId } },
+        select: { id: true }
+      });
+
+      try {
+        if (existingLike) {
+          const result = await this.prisma.$transaction(async (tx) => {
+            const deleted = await tx.postLike.deleteMany({ where: { id: existingLike.id, postId, userId } });
+            if (deleted.count === 0) return null;
+            const post = await tx.communityPost.update({
+              where: { id: postId },
+              data: { likeCount: { decrement: 1 } },
+              select: { id: true, likeCount: true }
+            });
+            return { ...post, isLiked: false };
+          });
+          if (result) return result;
+          continue;
+        }
+
+        const result = await this.prisma.$transaction(async (tx) => {
+          await tx.postLike.create({ data: { postId, userId } });
+          const post = await tx.communityPost.update({
+            where: { id: postId },
+            data: { likeCount: { increment: 1 } },
+            select: { id: true, likeCount: true }
+          });
+          return { ...post, isLiked: true };
+        });
+        return result;
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code;
+        if ((code === 'P2002' || code === 'P2034' || code === 'P2025') && attempt < 7) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    const post = await this.prisma.communityPost.findUniqueOrThrow({
+      where: { id: postId },
+      select: { id: true, likeCount: true }
+    });
+    const liked = await this.prisma.postLike.findUnique({
       where: { postId_userId: { postId, userId } },
       select: { id: true }
     });
-
-    if (existingLike) {
-      const [, post] = await this.prisma.$transaction([
-        this.prisma.postLike.delete({ where: { id: existingLike.id } }),
-        this.prisma.communityPost.update({
-          where: { id: postId },
-          data: { likeCount: { decrement: 1 } },
-          select: { id: true, likeCount: true }
-        })
-      ]);
-      return { ...post, isLiked: false };
-    }
-
-    const [, post] = await this.prisma.$transaction([
-      this.prisma.postLike.create({ data: { postId, userId } }),
-      this.prisma.communityPost.update({
-        where: { id: postId },
-        data: { likeCount: { increment: 1 } },
-        select: { id: true, likeCount: true }
-      })
-    ]);
-    return { ...post, isLiked: true };
+    return { ...post, isLiked: Boolean(liked) };
   }
 
   async toggleCommentLike(commentId: string, actor: FeedActor) {
@@ -738,32 +762,56 @@ export class CommunityFeedService {
     await this.loadAccessiblePost(comment.postId, actor, 'write');
     const userId = actor.id;
 
-    const existingLike = await this.prisma.commentLike.findUnique({
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existingLike = await this.prisma.commentLike.findUnique({
+        where: { commentId_userId: { commentId, userId } },
+        select: { id: true }
+      });
+
+      try {
+        if (existingLike) {
+          const result = await this.prisma.$transaction(async (tx) => {
+            const deleted = await tx.commentLike.deleteMany({ where: { id: existingLike.id, commentId, userId } });
+            if (deleted.count === 0) return null;
+            const updated = await tx.postComment.update({
+              where: { id: commentId },
+              data: { likeCount: { decrement: 1 } },
+              select: { id: true, likeCount: true }
+            });
+            return { ...updated, isLiked: false };
+          });
+          if (result) return result;
+          continue;
+        }
+
+        const result = await this.prisma.$transaction(async (tx) => {
+          await tx.commentLike.create({ data: { commentId, userId } });
+          const updated = await tx.postComment.update({
+            where: { id: commentId },
+            data: { likeCount: { increment: 1 } },
+            select: { id: true, likeCount: true }
+          });
+          return { ...updated, isLiked: true };
+        });
+        return result;
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code;
+        if ((code === 'P2002' || code === 'P2034' || code === 'P2025') && attempt < 7) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    const updated = await this.prisma.postComment.findUniqueOrThrow({
+      where: { id: commentId },
+      select: { id: true, likeCount: true }
+    });
+    const liked = await this.prisma.commentLike.findUnique({
       where: { commentId_userId: { commentId, userId } },
       select: { id: true }
     });
-
-    if (existingLike) {
-      const [, updated] = await this.prisma.$transaction([
-        this.prisma.commentLike.delete({ where: { id: existingLike.id } }),
-        this.prisma.postComment.update({
-          where: { id: commentId },
-          data: { likeCount: { decrement: 1 } },
-          select: { id: true, likeCount: true }
-        })
-      ]);
-      return { ...updated, isLiked: false };
-    }
-
-    const [, updated] = await this.prisma.$transaction([
-      this.prisma.commentLike.create({ data: { commentId, userId } }),
-      this.prisma.postComment.update({
-        where: { id: commentId },
-        data: { likeCount: { increment: 1 } },
-        select: { id: true, likeCount: true }
-      })
-    ]);
-    return { ...updated, isLiked: true };
+    return { ...updated, isLiked: Boolean(liked) };
   }
 
   async reportPost(postId: string, actor: FeedActor, dto: ReportPostDto) {
